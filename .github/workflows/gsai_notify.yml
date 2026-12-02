@@ -2,12 +2,18 @@ name: GSAI RSS → Slack Notify
 
 on:
   schedule:
-    # 매시간 23분(UTC 기준)에 예약합니다. 정해진 시각 몇 개만 예약하면 GitHub이 실행을
-    # 크게 미뤄(실측 평균 7~9시간, 최대 12시간) 공지가 새벽에 도착했습니다. 자주 예약하면
-    # 개별 실행이 밀려도 실제 실행 간격이 짧아지고, 밤에는 아래 QUIET_HOURS가 전송을
-    # 막아 다음 날 아침 첫 실행으로 미룹니다. 정각은 GitHub이 가장 붐비는 시간이라 피합니다.
+    # GitHub의 예약 실행은 보장되지 않습니다. 이 저장소에서 실측하면 예약 빈도와 무관하게
+    # 5~19시간 간격(하루 2~3회)으로만 돌았습니다. 그래서 이 예약은 '안전망'이고, 제때
+    # 알림을 받으려면 외부 스케줄러가 아래 workflow_dispatch(trigger: external)를 부르게
+    # 하세요(README의 "외부 스케줄러로 정시 실행" 참고). 정각은 가장 붐벼서 피합니다.
     - cron: "23 * * * *"
   workflow_dispatch:
+    inputs:
+      trigger:
+        description: "manual: 사람이 누른 실행(기준점이 없는 피드는 최신 1건을 시험 전송) / external: 외부 스케줄러"
+        type: choice
+        options: [manual, external]
+        default: manual
 
 permissions:
   contents: write
@@ -48,11 +54,14 @@ jobs:
           NOTION_PAGE_ID: ${{ secrets.NOTION_PAGE_ID }}
           FEED_URLS: "https://gsai.snu.ac.kr/feed/,https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/,https://gsai.snu.ac.kr/category/board_3_gn_44wycjtw_20201202131822/feed/,https://gsai.snu.ac.kr/category/board-89-GN-yt0a40XN-20220217142409/feed/,https://gsai.snu.ac.kr/category/board-89-GN-4q7I1Z6R-20220215145657/feed/,https://gsai.snu.ac.kr/category/board-89-GN-lB30HU92-20260227201516/feed/,https://gsai.snu.ac.kr/category/board-89-GN-XLpzHDEo-20220216190236/feed/,https://gsai.snu.ac.kr/category/board-3-SM-C3hoa745-20210308115330/feed/"
           STATE_FILE: "state.json"
-          # 수동 실행(workflow_dispatch)에서는 동작 확인을 위해 최신 1개를 한 번 보내고,
-          # 스케줄 실행(schedule)에서는 첫 실행에 알림을 보내지 않습니다(스팸/중복 방지).
-          INITIAL_NOTIFY_COUNT: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
-          # 스케줄 실행은 22:00~08:00 KST에 보내지 않습니다. 수동 실행은 시간과 무관하게 보냅니다.
-          QUIET_HOURS: ${{ github.event_name == 'schedule' && '22-8' || '' }}
+          # 사람이 누른 수동 실행에서만, 기준점이 없는(처음 보는) 피드의 최신 1건을 시험 전송합니다.
+          # 예약 실행과 외부 스케줄러 실행은 처음 보는 피드에 알림을 보내지 않습니다(스팸 방지).
+          INITIAL_NOTIFY_COUNT: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.trigger != 'external') && '1' || '0' }}
+          # 조용한 시간은 기본으로 끕니다. 예약 실행이 하루 2~3회뿐이라 밤 실행을 건너뛰면 지연이
+          # 두 배가 되었고(실측 8h → 16.5h), Slack은 채널의 일반 메시지에 기본적으로 푸시 알림을
+          # 보내지 않습니다. 켜려면 저장소 Settings → Variables에 QUIET_HOURS=22-8 처럼 추가하세요.
+          # 예약·외부 스케줄러 실행에만 적용되고, 수동 실행은 시간과 무관하게 보냅니다.
+          QUIET_HOURS: ${{ (github.event_name == 'schedule' || github.event.inputs.trigger == 'external') && vars.QUIET_HOURS || '' }}
           ON_STATE_MISS: "skip"
           MAX_ITEMS_PER_MESSAGE: "10"
           VERIFY_SSL: "true"
