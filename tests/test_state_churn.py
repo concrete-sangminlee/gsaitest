@@ -276,3 +276,89 @@ def test_no_recovery_count_on_normal_run(tmp_path, monkeypatch, recorder, caplog
 
     summary = [r.getMessage() for r in caplog.records if "run summary" in r.getMessage()]
     assert summary and "state_recoveries=0" in summary[0]
+
+
+# --- 30일 지난 이력 정리만으로는 쓰지 않음 ---
+
+
+def _state_with_history(state_file: Path, history: dict) -> None:
+    state_file.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "feeds": {"https://feed.a/": {"last_id": "top", "last_published": NOW.isoformat()}},
+                "sent_articles": history,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _old_ts() -> str:
+    from datetime import datetime as _dt
+
+    return (_dt.now(timezone.utc) - timedelta(days=gn._SENT_ARTICLES_MAX_AGE_DAYS + 5)).isoformat()
+
+
+def _recent_ts() -> str:
+    from datetime import datetime as _dt
+
+    return (_dt.now(timezone.utc) - timedelta(days=1)).isoformat()
+
+
+def test_pruning_alone_does_not_rewrite_state(tmp_path, monkeypatch, recorder):
+    """오래된 이력이 정리될 뿐 다른 변화가 없으면 파일을 그대로 둡니다(의미 없는 커밋 방지)."""
+    state_file = tmp_path / "state.json"
+    _state_with_history(state_file, {"old": _old_ts(), "recent": _recent_ts()})
+    before = state_file.read_bytes()
+    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
+
+    assert gn.run_once(_make_config(state_file)) == 0
+    assert state_file.read_bytes() == before
+
+
+def test_pruning_is_applied_with_the_next_real_change(tmp_path, monkeypatch, recorder):
+    state_file = tmp_path / "state.json"
+    _state_with_history(state_file, {"old": _old_ts(), "recent": _recent_ts()})
+    _install_feeds(
+        monkeypatch,
+        {
+            "https://feed.a/": FakeParsed(
+                [_entry("new", NOW + timedelta(hours=1)), _entry("top", NOW)]
+            )
+        },
+    )
+
+    assert gn.run_once(_make_config(state_file)) == 0
+    history = _read_state(state_file)["sent_articles"]
+    assert "old" not in history  # 실제 변화와 함께 정리가 반영됩니다.
+    assert "recent" in history and "new" in history
+
+
+def test_old_history_is_still_ignored_for_dedup_while_kept_on_disk(tmp_path, monkeypatch, recorder):
+    """파일에 남아 있는 오래된 이력은 읽을 때 걸러지므로 동작에 영향이 없습니다."""
+    state_file = tmp_path / "state.json"
+    _state_with_history(state_file, {"https://x/new": _old_ts()})
+    _install_feeds(
+        monkeypatch,
+        {
+            "https://feed.a/": FakeParsed(
+                [_entry("new", NOW + timedelta(hours=1)), _entry("top", NOW)]
+            )
+        },
+    )
+    assert gn.run_once(_make_config(state_file)) == 0
+    assert len(recorder["slack"]) == 1
+
+
+def test_missing_history_key_is_written_once(tmp_path, monkeypatch, recorder):
+    """이력 키가 없던 예전 파일은 한 번 정리되어 써지고, 그 뒤로는 바뀌지 않습니다."""
+    state_file = tmp_path / "state.json"
+    _write_state(state_file, {"last_id": "top", "last_published": NOW.isoformat()})
+    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
+
+    assert gn.run_once(_make_config(state_file)) == 0
+    first = state_file.read_bytes()
+    assert _read_state(state_file)["sent_articles"] == {}
+    assert gn.run_once(_make_config(state_file)) == 0
+    assert state_file.read_bytes() == first

@@ -431,6 +431,11 @@ def load_state(path: Path, *, strict: bool = False) -> dict[str, Any]:
     return data
 
 
+def _state_fingerprint(state: Mapping[str, Any]) -> str:
+    """저장 여부 판단용 지문(키 순서와 무관하게 내용이 같으면 같은 값)."""
+    return json.dumps(state, sort_keys=True, ensure_ascii=False)
+
+
 def save_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -1343,6 +1348,18 @@ def run_once(cfg: Config) -> int:
     # 같은 dict 객체를 state에 걸어 두어, 전송 직후 기록된 이력이 저장에 바로 반영되게 합니다.
     state["sent_articles"] = sent_articles
 
+    # 바뀐 것이 있을 때만 씁니다. 30일 지난 이력 정리처럼 동작에 영향 없는 변화만으로
+    # state.json이 바뀌면 의미 없는 커밋이 생기므로, 그런 정리는 다음 실제 변화 때 함께
+    # 반영됩니다(남아 있는 오래된 항목은 읽을 때 걸러지므로 무해합니다). 반면 이력이
+    # 없거나 형식이 깨진 경우의 정리는 실제 변화로 보고 씁니다. 파일이 없으면 항상 만듭니다.
+    baseline = _state_fingerprint(
+        {**state, "sent_articles": sent_articles if isinstance(raw_history, dict) else raw_history}
+    )
+
+    def persist() -> None:
+        if not cfg.state_file.exists() or _state_fingerprint(state) != baseline:
+            save_state(cfg.state_file, state)
+
     overall_exit = 0
     sent_ids: set[str] = set()  # 피드 간 중복 알림 방지 (uid + link)
     summary = _RunSummary()
@@ -1359,9 +1376,9 @@ def run_once(cfg: Config) -> int:
                 summary.slack_failures += 1
             if exit_code:
                 overall_exit = exit_code
-            save_state(cfg.state_file, state)
+            persist()
     finally:
-        save_state(cfg.state_file, state)
+        persist()
 
     LOG.info(
         "run summary: feeds=%d items_sent=%d fetch_failures=%d slack_failures=%d "
