@@ -66,11 +66,37 @@ def test_job_has_timeout():
     assert re.search(r"^\s+timeout-minutes:\s*\d+\s*$", _text(), re.MULTILINE)
 
 
-def test_quiet_hours_apply_only_to_scheduled_runs():
-    """수동 실행은 밤에도 보내야 하므로 QUIET_HOURS는 schedule 이벤트에만 줍니다."""
-    m = re.search(r"^\s+QUIET_HOURS:\s*(.+)$", _text(), re.MULTILINE)
-    assert m, "QUIET_HOURS가 워크플로우에 없습니다"
-    assert "github.event_name == 'schedule'" in m.group(1)
+def _env_expr(name: str) -> str:
+    m = re.search(rf"^\s+{name}:\s*(.+)$", _text(), re.MULTILINE)
+    assert m, f"{name}가 워크플로우에 없습니다"
+    return m.group(1)
+
+
+def test_quiet_hours_are_opt_in_and_never_apply_to_manual_runs():
+    """조용한 시간은 기본으로 꺼져 있고(저장소 변수로만 켬), 수동 실행에는 적용하지 않습니다.
+
+    예약 실행이 하루 2~3회뿐이라 하드코딩된 조용한 시간이 지연을 두 배로 늘렸습니다.
+    """
+    expr = _env_expr("QUIET_HOURS")
+    assert "vars.QUIET_HOURS" in expr
+    assert not re.search(r"'\d+-\d+'", expr), "조용한 시간을 하드코딩하지 않습니다"
+    assert "github.event_name == 'schedule'" in expr
+    assert "github.event.inputs.trigger == 'external'" in expr
+
+
+def test_external_trigger_input_exists():
+    """외부 스케줄러가 workflow_dispatch(trigger=external)로 정시 실행을 걸 수 있어야 합니다."""
+    text = _text()
+    assert re.search(r"^\s+trigger:\s*$", text, re.MULTILINE)
+    assert re.search(r"options:\s*\[manual, external\]", text)
+    assert re.search(r"default:\s*manual", text)
+
+
+def test_external_runs_do_not_send_test_items():
+    """처음 보는 피드에 최신 글을 시험 전송하는 것은 사람이 누른 수동 실행뿐입니다."""
+    expr = _env_expr("INITIAL_NOTIFY_COUNT")
+    assert "github.event_name == 'workflow_dispatch'" in expr
+    assert "github.event.inputs.trigger != 'external'" in expr
 
 
 def test_schedule_runs_frequently_off_the_hour():

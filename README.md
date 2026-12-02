@@ -116,14 +116,46 @@ crontab -e
 - `state.json`이 **실제로 바뀔 때만** 커밋이 생깁니다. 새 글이 없으면 상태를
   건드리지 않으므로 커밋도 쌓이지 않습니다.
 
-### 실행 시각
+### 실행 시각 — GitHub 예약만으로는 제때 오지 않습니다
 
-- **매시간** 예약합니다(`23 * * * *`, UTC). GitHub은 예약 실행을 크게 미루는데(실측 평균
-  7~9시간, 최대 12시간), 하루 몇 번만 예약하면 그 지연이 그대로 도착 시각이 되어 공지가
-  새벽에 왔습니다. 자주 예약하면 개별 실행이 밀려도 실제 실행 간격이 짧아집니다.
-- 스케줄 실행은 **22:00~08:00 KST에는 보내지 않습니다**(`QUIET_HOURS=22-8`). 그 사이 올라온
-  글은 아침 첫 실행에서 보냅니다. **수동 실행(Run workflow)은 시간과 무관하게** 보냅니다.
-- 실행이 잦아져도 커밋은 늘지 않습니다. 새 글이 없는 실행은 state.json을 바꾸지 않으므로 커밋하지 않습니다.
+GitHub Actions의 예약 실행(`schedule`)은 **보장되지 않습니다.** 이 저장소에서 실측한 결과:
+
+| 예약 방식 | 실제 실행 |
+|---|---|
+| 하루 3회 고정 시각 (11월 초) | 평균 7~9시간 늦게, 하루 3회 — 19:13 예약분이 새벽 1~7시에 실행 |
+| 매시간 (11/26 이후) | 5~19시간 간격, 하루 약 2.7회 — 더 자주 예약해도 늘지 않음 |
+
+그래서 워크플로우의 `schedule`은 **안전망**으로 두고, 제때 받으려면 아래처럼 외부 스케줄러가
+실행을 걸게 하는 것을 권장합니다. (`workflow_dispatch`로 건 실행은 밀리지 않고 바로 시작합니다.)
+
+#### 외부 스케줄러로 정시 실행 (권장, 약 5분)
+
+1. **GitHub 토큰 만들기** — GitHub → Settings → Developer settings → Personal access tokens →
+   **Fine-grained tokens** → Generate new token
+   - Repository access: **Only select repositories** → 이 저장소만
+   - Permissions → Repository permissions → **Actions: Read and write** (이것만)
+   - 만료일을 정하고(최대 1년), 만료 전에 새로 만들어 아래 2번의 값을 바꿔 주세요.
+2. **[cron-job.org](https://cron-job.org)** (무료) 등에서 작업 만들기
+   - URL: `https://api.github.com/repos/<소유자>/<저장소>/actions/workflows/gsai_notify.yml/dispatches`
+   - Method: **POST**, 실행 간격: **30분** 권장(대학 서버에 부담을 주지 않는 선)
+   - Headers:
+     - `Authorization: Bearer <1번 토큰>`
+     - `Accept: application/vnd.github+json`
+     - `X-GitHub-Api-Version: 2022-11-28`
+   - Body: `{"ref":"main","inputs":{"trigger":"external"}}`
+   - 성공하면 GitHub이 **204**를 돌려주고, Actions 탭에 실행이 바로 생깁니다.
+
+`trigger: external` 실행은 예약 실행과 똑같이 동작합니다(처음 보는 피드에 시험 전송 안 함).
+실행이 잦아져도 커밋은 늘지 않습니다 — 바뀐 것이 없으면 state.json을 쓰지 않습니다.
+겹쳐서 불려도 `concurrency`로 한 번에 하나씩만 돕니다.
+
+#### 조용한 시간 (선택)
+
+기본으로 꺼져 있습니다. 예약 실행이 하루 2~3회뿐일 때 밤 실행을 건너뛰면 지연이 두 배가
+되었고(실측: 22:38 게시 글이 8시간 → 16.5시간 뒤 도착), Slack은 채널의 일반 메시지에 기본적으로
+푸시 알림을 보내지 않으며 각자 방해금지 시간을 설정할 수 있기 때문입니다.
+켜려면 저장소 **Settings → Secrets and variables → Actions → Variables**에 `QUIET_HOURS=22-8`처럼
+추가하세요(KST, 끝 시각 미포함). 예약·외부 스케줄러 실행에만 적용되고, 수동 실행은 시간과 무관하게 보냅니다.
 
 ### 중복/누락을 막는 방식
 
