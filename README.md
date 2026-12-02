@@ -60,7 +60,7 @@ WordPress 사이트가 제공하는 **RSS 피드**를 주기적으로 확인하�
 ### 2-1. 설치
 
 ```bash
-cd /path/to/gsai_slack_bot
+cd <저장소 폴더>
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -95,16 +95,17 @@ python gsai_notifier.py
 
 ## 3) 서버에서 주기 실행(cron)
 
-목표는 5~10분마다 한 번씩 실행되도록 만드는 것입니다.
+30분마다 한 번 정도면 충분합니다. 더 자주 부르면 대학 서버에 부담이 되고, 방화벽(WAF)이
+봇으로 보고 막을 수 있습니다.
 
-예시(10분마다):
+예시(30분마다):
 
 ```bash
 crontab -e
 ```
 
 ```cron
-*/10 * * * * cd /path/to/gsai_slack_bot && /path/to/gsai_slack_bot/.venv/bin/python gsai_notifier.py >> /path/to/gsai_slack_bot/cron.log 2>&1
+*/30 * * * * cd /path/to/repo && /path/to/repo/.venv/bin/python gsai_notifier.py >> /path/to/repo/cron.log 2>&1
 ```
 
 ## 4) GitHub Actions로 주기 실행(선택)
@@ -190,23 +191,38 @@ state.json을 커밋하므로(평소 주 2~3회) 보통 해당되지 않습니�
   종료 코드 4로 멈춥니다. git 기록에서 이전 버전을 복구하세요. 파일이 아예 없을 때만 첫 실행으로 봅니다.
 - 로그에는 Slack webhook URL이나 Notion 토큰이 일부라도 남지 않습니다.
 
+### 실행 결과 보기
+
+Actions 탭에서 실행을 열면 **요약(Summary)** 에 게시판별 결과표(✅ N건 전송 / ➖ 새 글 없음 /
+❌ 원인)와 보낸 글 목록이 나옵니다. 피드 가져오기·Slack 전송 실패는 실행 페이지 상단에 **오류**로,
+Notion 전송 실패는 **경고**로 표시됩니다(Notion은 부가 기능이라 실패해도 실행은 초록으로 끝나므로
+경고를 확인하세요).
+
 종료 코드: `0` 정상, `1` 설정 오류, `2` 피드 가져오기 실패, `3` Slack 전송 실패, `4` state.json 손상.
 
 설정 방법:
 
-1. GitHub 레포의 **Settings → Secrets and variables → Actions**에서  
-   `SLACK_WEBHOOK_URL` 시크릿을 추가합니다.
-2. `.github/workflows/gsai_notify.yml`을 사용합니다.
+1. GitHub 레포의 **Settings → Secrets and variables → Actions → Secrets**에
+   `SLACK_WEBHOOK_URL`을 추가합니다. Notion에도 남기려면 `NOTION_TOKEN`, `NOTION_PAGE_ID`도 추가합니다(선택).
+2. `.github/workflows/gsai_notify.yml`을 사용합니다. 제때 받으려면 위의 "외부 스케줄러로 정시 실행"을 설정하세요.
 
 ## 설정 변수(요약)
 
+자세한 설명과 기본값은 `env.example`에 있습니다.
+
+- `SLACK_WEBHOOK_URL`: Slack Incoming Webhook URL(비밀값)
+- `NOTION_TOKEN`, `NOTION_PAGE_ID`: Notion 페이지에도 남길 때(선택, 비밀값)
 - `FEED_URLS`: 감시할 피드 URL들(쉼표 구분)
 - `STATE_FILE`: 상태 파일 경로
 - `INITIAL_NOTIFY_COUNT`: 첫 실행에서 최신 N개를 보내고 싶을 때
 - `MAX_ITEMS_PER_MESSAGE`: Slack 메시지 1개당 최대 항목 수(많으면 여러 메시지로 분할)
-- `ON_STATE_MISS`: 상태가 꼬였을 때 동작(`skip` 권장)
+- `ON_STATE_MISS`: 기준 글을 못 찾고 발행 시각으로도 복구할 수 없을 때 동작(`skip` 권장)
+- `QUIET_HOURS`: 보내지 않을 시간대(KST, 예: `22-8`, 기본 꺼짐)
+- `USER_AGENT`: 피드 요청의 User-Agent(기본은 브라우저 형식 — 봇 형식은 학교 방화벽이 막음)
+- `HTTP_RETRIES`, `HTTP_BACKOFF`, `HTTP_BACKOFF_MAX`: 일시적 오류 재시도 횟수·대기
 - `VERIFY_SSL`: SSL 검증(기본 true)
 - `DRY_RUN`: true면 Slack 전송 대신 콘솔 출력
+- `LOG_LEVEL`: 로그 수준(기본 INFO)
 
 ## 개발/테스트(로컬)
 
@@ -242,14 +258,21 @@ mypy gsai_notifier.py
 pytest -q
 ```
 
-단위 테스트는 **순수 로직(파싱/비교/포맷 등)** 만 검증하며, **네트워크 접속 없이** 오프라인으로 동작합니다.  
-따라서 실제 피드 조회나 Slack/Notion 전송 없이도 안전하게 실행할 수 있습니다.
+테스트는 **네트워크 접속 없이** 오프라인으로 동작합니다. 피드 조회와 Slack/Notion 전송을 가짜로
+바꿔 끼우고 실제 실행 흐름(중복 방지, 부분 실패, state 저장, 실행 요약 등)과 워크플로우 설정의
+안전장치까지 검증하므로, 실제 피드 조회나 전송 없이도 안전하게 실행할 수 있습니다.
 
 ## 자주 겪는 함정(“왜 알림이 안 오지?”)
 
-- Slack Webhook URL이 비었거나 잘못됨
-- 첫 실행에서는 기본적으로 알림을 보내지 않음(`INITIAL_NOTIFY_COUNT=0`)
-- 실행 주기가 너무 김(피드에 표시되는 항목 수보다 더 오래 쉬면 상태가 꼬일 수 있음)
-- GitHub Actions 스케줄은 실제 실행이 몇 분 늦어질 수 있음(플랫폼 특성)
+먼저 Actions 탭에서 최근 실행의 요약과 오류 표시를 확인하세요.
+
+- **실행 자체가 드묾**: GitHub Actions 예약은 몇 시간씩 밀리고 하루 2~3회만 돌기도 합니다.
+  "외부 스케줄러로 정시 실행"을 설정하세요.
+- **Slack 전송 실패(빨간 실행)**: Webhook URL이 비었거나, 채널/앱이 삭제되어 무효가 됨(`no_service` 등).
+- **피드 가져오기 실패(빨간 실행)**: 학교 방화벽(WAF) 차단, 사이트 장애. 오류 표시에 원인이 나옵니다.
+- **Notion에만 안 남음(초록 실행 + 경고)**: Notion 토큰 만료/권한 문제.
+- **첫 실행**: 기본적으로 알림을 보내지 않고 기준점만 저장합니다(`INITIAL_NOTIFY_COUNT=0`).
+- **오래 쉰 뒤**: 피드는 최신 10개만 보여 주므로, 한 게시판에 그보다 많은 글이 쌓이면 밀려난 글은
+  알 수 없습니다(기준 글이 밀려난 경우 자체는 발행 시각으로 복구합니다).
 
 
