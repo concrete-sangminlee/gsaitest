@@ -70,3 +70,17 @@ try:  # 직접 import가 가능하면 그대로 사용합니다.
 except ImportError:  # pragma: no cover - 방어적 fallback
     _install_stub_modules()
     import gsai_notifier  # noqa: F401
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate_from_github_actions(monkeypatch):
+    """CI(GitHub Actions)에서 테스트가 실제 실행 요약/표시를 건드리지 않게 합니다.
+
+    run_once는 GITHUB_STEP_SUMMARY에 결과표를 쓰고 GITHUB_ACTIONS=true면 ::error:: 표시를
+    출력합니다. 이 변수들이 필요한 테스트는 직접 설정합니다.
+    """
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
