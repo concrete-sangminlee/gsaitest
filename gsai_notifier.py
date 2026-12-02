@@ -29,7 +29,7 @@ import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -1150,6 +1150,11 @@ def _dispatch_items(
                 )
             except Exception as e:
                 LOG.warning("Notion 전송 실패 (Slack은 정상 전송됨): %s", e, exc_info=True)
+                # Notion은 부가 기능이라 실행이 초록으로 끝나므로, 실패를 실행 페이지에 드러냅니다.
+                summary.notion_failures += 1
+                _gh_annotation(
+                    "warning", f"Notion 전송 실패({type(e).__name__}) — Slack은 정상 전송됨"
+                )
         else:
             if not cfg.notion_token:
                 LOG.warning("Notion 전송 스킵: NOTION_TOKEN이 설정되지 않았습니다.")
@@ -1166,6 +1171,71 @@ class _RunSummary:
     fetch_failures: int = 0
     slack_failures: int = 0
     state_recoveries: int = 0
+    notion_failures: int = 0
+    # 실행 결과 요약(GitHub Actions 실행 페이지)용 피드별 기록
+    feed_labels: dict[str, str] = field(default_factory=dict)
+    feed_sent: dict[str, int] = field(default_factory=dict)
+    feed_errors: dict[str, str] = field(default_factory=dict)
+    sent: list[tuple[str, str]] = field(default_factory=list)
+
+
+def _gh_annotation(level: str, message: str) -> None:
+    """GitHub Actions 실행 페이지 상단에 경고/오류를 표시합니다(Actions 밖에서는 무시)."""
+    if os.getenv("GITHUB_ACTIONS") != "true":
+        return
+    escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::{level}::{escaped}", flush=True)
+
+
+def _md_cell(text: str) -> str:
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def _md_link_text(text: str) -> str:
+    return " ".join(text.split()).replace("[", "\\[").replace("]", "\\]")
+
+
+def _write_step_summary(lines: list[str]) -> None:
+    """GITHUB_STEP_SUMMARY가 있으면 마크다운을 덧붙입니다(실패해도 실행에는 영향 없음)."""
+    path = os.getenv("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except OSError as e:
+        LOG.warning("실행 요약을 쓰지 못했습니다: %s", e)
+
+
+def _run_summary_markdown(
+    cfg: Config, summary: _RunSummary, exit_code: int, history: int
+) -> list[str]:
+    lines = ["## 📢 GSAI 알림 실행 결과", "", "| 게시판 | 결과 |", "|---|---|"]
+    for url in cfg.feed_urls:
+        label = _md_cell(summary.feed_labels.get(url) or url)
+        if url in summary.feed_errors:
+            result = f"❌ {_md_cell(summary.feed_errors[url])}"
+        elif summary.feed_sent.get(url):
+            result = f"✅ {summary.feed_sent[url]}건 전송"
+        else:
+            result = "➖ 새 글 없음"
+        lines.append(f"| {label} | {result} |")
+    lines.append("")
+    if summary.sent:
+        lines.append(f"**보낸 글 {len(summary.sent)}건**")
+        lines.append("")
+        for title, link in summary.sent:
+            text = _md_link_text(title or "(제목 없음)")
+            lines.append(f"- [{text}]({link})" if link else f"- {text}")
+        lines.append("")
+    if summary.notion_failures:
+        lines.append(f"⚠️ Notion 전송 실패 {summary.notion_failures}회 (Slack은 정상 전송됨)")
+        lines.append("")
+    if summary.state_recoveries:
+        lines.append(f"ℹ️ 기준 글이 사라져 발행 시각으로 복구한 피드 {summary.state_recoveries}개")
+        lines.append("")
+    lines.append(f"종료 코드 `{exit_code}` · 전송 이력 {history}건")
+    return lines
 
 
 def _feed_state_record(newest_id: str | None, entries: list[Entry]) -> dict[str, Any]:
@@ -1205,14 +1275,25 @@ def _process_feed(
     def mark_sent(chunk: list[Entry]) -> None:
         # Slack 전송이 성공한 청크를 즉시 이력에 남깁니다(부분 실패 시 재전송 방지).
         _mark_entries_sent(chunk, sent_ids, sent_articles)
+        summary.feed_sent[feed_url] = summary.feed_sent.get(feed_url, 0) + len(chunk)
+        summary.sent.extend((entry_title(e), entry_link(e)) for e in chunk)
+
+    def slack_failed(feed_title: str, e: Exception) -> int:
+        LOG.exception("Slack 전송 실패: %s (%s)", feed_title, e)
+        summary.feed_errors[feed_url] = f"Slack 전송 실패: {e}"
+        _gh_annotation("error", f"Slack 전송 실패 [{feed_title}]: {e}")
+        return 3
 
     try:
         parsed = fetch_feed(feed_url, verify_ssl=cfg.verify_ssl)
     except Exception as e:
         LOG.exception("피드 가져오기 실패: %s (%s)", feed_url, e)
+        summary.feed_errors[feed_url] = f"가져오기 실패: {e}"
+        _gh_annotation("error", f"피드 가져오기 실패 [{feed_url}]: {e}")
         return 2
 
     feed_title = _clean_feed_title(parsed.feed.get("title") or feed_url)
+    summary.feed_labels[feed_url] = feed_title
     site_url = (parsed.feed.get("link") or "").strip()
     entries = list(parsed.entries or [])
 
@@ -1240,8 +1321,7 @@ def _process_feed(
                     on_sent=mark_sent,
                 )
             except Exception as e:
-                LOG.exception("Slack 전송 실패: %s (%s)", feed_title, e)
-                return 3
+                return slack_failed(feed_title, e)
 
         _mark_entries_sent(initial_items, sent_ids, sent_articles)
         newest_id = entry_uid(entries[0]) if entries else None
@@ -1279,8 +1359,7 @@ def _process_feed(
                     on_sent=mark_sent,
                 )
             except Exception as e:
-                LOG.exception("Slack 전송 실패: %s (%s)", feed_title, e)
-                return 3
+                return slack_failed(feed_title, e)
 
         _mark_entries_sent(items, sent_ids, sent_articles)
         # 어쨌든 최신 기준점으로 재설정(다음 실행부터 정상 동작)
@@ -1309,8 +1388,7 @@ def _process_feed(
             on_sent=mark_sent,
         )
     except Exception as e:
-        LOG.exception("Slack 전송 실패: %s (%s)", feed_title, e)
-        return 3
+        return slack_failed(feed_title, e)
 
     _mark_entries_sent(new_entries, sent_ids, sent_articles)
     feeds[feed_url] = _feed_state_record(newest_id, entries)
@@ -1329,6 +1407,14 @@ def run_once(cfg: Config) -> int:
             end,
             now.strftime("%H:%M KST"),
         )
+        _write_step_summary(
+            [
+                "## 📢 GSAI 알림 실행 결과",
+                "",
+                f"🌙 조용한 시간({start:02d}:00~{end:02d}:00 KST)이라 건너뛰었습니다. "
+                f"현재 {now.strftime('%H:%M KST')}",
+            ]
+        )
         return 0
 
     try:
@@ -1336,7 +1422,14 @@ def run_once(cfg: Config) -> int:
     except StateFileError as e:
         # 아무것도 보내지 않고, 파일도 건드리지 않은 채 실패합니다.
         LOG.error("%s — git 기록에서 이전 state.json을 복구하세요. 전송을 중단합니다.", e)
-        print(f"::error::state.json 손상: {e}", file=sys.stderr)
+        _gh_annotation("error", f"state.json 손상: {e}")
+        _write_step_summary(
+            [
+                "## 📢 GSAI 알림 실행 결과",
+                "",
+                f"❌ state.json 손상 — 아무것도 보내지 않았습니다: {_md_cell(str(e))}",
+            ]
+        )
         return 4
     feeds: dict[str, Any] = state.setdefault("feeds", {})
 
@@ -1391,6 +1484,7 @@ def run_once(cfg: Config) -> int:
         len(sent_articles),
         overall_exit,
     )
+    _write_step_summary(_run_summary_markdown(cfg, summary, overall_exit, len(sent_articles)))
     return overall_exit
 
 
