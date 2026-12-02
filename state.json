@@ -2,9 +2,9 @@
   "version": 1,
   "feeds": {
     "https://gsai.snu.ac.kr/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18627/",
-      "updated_at": "2026-11-26T09:41:06.168430+00:00",
-      "last_published": "2026-11-25T09:43:05+00:00"
+      "last_id": "https://gsai.snu.ac.kr/18635/",
+      "updated_at": "2026-12-02T06:11:46.136513+00:00",
+      "last_published": "2026-12-01T13:38:32+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/": {
       "last_id": "https://gsai.snu.ac.kr/18611/",
@@ -37,9 +37,9 @@
       "last_published": "2026-08-21T17:52:06+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-3-SM-C3hoa745-20210308115330/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18601/",
-      "updated_at": "2026-11-26T09:41:21.699170+00:00",
-      "last_published": "2026-11-16T13:00:07+00:00"
+      "last_id": "https://gsai.snu.ac.kr/18635/",
+      "updated_at": "2026-12-02T06:11:58.217809+00:00",
+      "last_published": "2026-12-01T13:38:32+00:00"
     }
   },
   "sent_articles": {
@@ -74,6 +74,7 @@
     "https://gsai.snu.ac.kr/채용-2026-신입-전-직군-공개채용1129/": "2026-11-24T10:49:40.879561+00:00",
     "https://gsai.snu.ac.kr/18625/": "2026-11-24T10:49:40.879561+00:00",
     "https://gsai.snu.ac.kr/2027-우후-대학원생-융복합-자율연구-지원-신청113/": "2026-11-25T09:44:36.435474+00:00",
-    "https://gsai.snu.ac.kr/18627/": "2026-11-25T09:44:36.435474+00:00"
+    "https://gsai.snu.ac.kr/18627/": "2026-11-25T09:44:36.435474+00:00",
+    "https://gsai.snu.ac.kr/18635/": "2026-12-02T06:11:46.136484+00:00"
   }
 }
