@@ -106,3 +106,24 @@ def test_schedule_runs_frequently_off_the_hour():
     minute, hour = crons[0].split()[:2]
     assert hour == "*"
     assert minute != "0"
+
+
+def test_no_unpinned_third_party_actions():
+    """제3자 액션은 커밋 SHA로 고정해야 합니다(GitHub 공식 actions/* 는 태그 허용).
+
+    태그는 액션 작성자가 언제든 옮길 수 있어, 탈취되면 이 저장소의 쓰기 권한과
+    SLACK_WEBHOOK_URL 같은 비밀값이 위험해집니다. 실제로 쓰던 제3자 keepalive 액션은
+    GitHub에 의해 저장소가 차단되어 9월부터 매번 실패하고 있었습니다.
+    """
+    workflows = WORKFLOW.parent
+    offenders = []
+    for path in sorted(workflows.glob("*.y*ml")):
+        for ref in re.findall(
+            r"^\s*-?\s*uses:\s*([^\s#]+)", path.read_text(encoding="utf-8"), re.M
+        ):
+            name, _, version = ref.partition("@")
+            if name.startswith("actions/") or name.startswith("./"):
+                continue
+            if not re.fullmatch(r"[0-9a-f]{40}", version):
+                offenders.append(f"{path.name}: {ref}")
+    assert offenders == []
