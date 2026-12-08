@@ -21,6 +21,7 @@ GSAI(https://gsai.snu.ac.kr) RSS/Atom 피드의 새 글을 감지해 Slack으로
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
@@ -517,6 +518,32 @@ def entry_title(entry: Entry) -> str:
     return (entry.get("title") or "").strip()
 
 
+# Slack 메시지에 붙일 본문 앞부분 길이(0이면 끔). 세미나는 연사·주제, 공지는 신청 기한,
+# 채용은 접수 기간처럼 판단에 필요한 정보가 본문 앞부분에 있습니다.
+_SLACK_EXCERPT_CHARS = max(0, _parse_int(os.getenv("SLACK_EXCERPT_CHARS"), 120))
+
+_HTML_TAG = re.compile(r"<[^>]+>")
+
+
+def entry_excerpt(entry: Entry, limit: int) -> str:
+    """본문 요약(summary) 앞부분을 평문으로(HTML 태그·엔티티·공백 정리, limit자에서 자름)."""
+    if limit <= 0:
+        return ""
+    raw = entry.get("summary") or entry.get("description") or ""
+    if not isinstance(raw, str):
+        return ""
+    text = " ".join(html.unescape(_HTML_TAG.sub(" ", raw)).split()).strip(" |")
+    # WordPress가 붙이는 "더 보기" 꼬리는 정보가 없으므로 뗍니다.
+    text = re.sub(r"\s*(\[(?:…|&hellip;|\.\.\.)\]|The post .*)$", "", text).strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = cut.rfind(" ")
+    if space >= limit * 0.6:
+        cut = cut[:space]
+    return cut.rstrip(" ,.·|") + "…"
+
+
 # WordPress가 모든 글에 기본으로 붙이는 카테고리. 정보가 없으므로 표시하지 않습니다.
 _GENERIC_CATEGORIES = frozenset({"분류되지 않음", "uncategorized", "미분류"})
 
@@ -801,6 +828,8 @@ def format_slack_payload(
         section_text = f"> *{_slack_title(title)}*"
         if meta:
             section_text += "\n> " + "  ·  ".join(meta)
+        if excerpt := entry_excerpt(e, _SLACK_EXCERPT_CHARS):
+            section_text += f"\n> {_slack_title(excerpt)}"
 
         section: dict[str, Any] = {
             "type": "section",
@@ -1157,10 +1186,8 @@ def _dispatch_items(
                     "warning", f"Notion 전송 실패({type(e).__name__}) — Slack은 정상 전송됨"
                 )
         else:
-            if not cfg.notion_token:
-                LOG.warning("Notion 전송 스킵: NOTION_TOKEN이 설정되지 않았습니다.")
-            if not cfg.notion_page_id:
-                LOG.warning("Notion 전송 스킵: NOTION_PAGE_ID가 설정되지 않았습니다.")
+            # 미설정은 실행 시작 때 한 번만 알립니다(예전에는 메시지마다 경고 2줄씩).
+            LOG.debug("Notion 미설정 — 이 청크는 Slack으로만 보냈습니다.")
 
 
 @dataclass
@@ -1516,6 +1543,9 @@ def run_once(cfg: Config) -> int:
     def persist() -> None:
         if not cfg.state_file.exists() or _state_fingerprint(state) != baseline:
             save_state(cfg.state_file, state)
+
+    if not (cfg.notion_token and cfg.notion_page_id):
+        LOG.info("Notion 미설정(NOTION_TOKEN/NOTION_PAGE_ID) — Slack으로만 보냅니다.")
 
     overall_exit = 0
     sent_ids: set[str] = set()  # 피드 간 중복 알림 방지 (uid + link)
