@@ -93,7 +93,9 @@ jobs:
             fi
             echo "push 실패(${attempt}회) — origin/main과 동기화 후 재시도"
             sleep $((attempt * 3))
-            git pull --rebase origin main || { git rebase --abort || true; }
+            # state.json이 충돌하면 이 실행의 내용(-X theirs: 다시 적용되는 쪽)을 택합니다.
+            # 중단하고 같은 커밋을 다시 push하면 매번 실패해 이번 실행의 전송 기록이 사라집니다.
+            git pull --rebase -X theirs origin main || { git rebase --abort || true; }
           done
           echo "::error::state.json push 실패 — 다음 실행에서 알림이 재전송될 수 있습니다"
           exit 1

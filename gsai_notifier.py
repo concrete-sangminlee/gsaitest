@@ -534,7 +534,9 @@ def entry_excerpt(entry: Entry, limit: int) -> str:
         return ""
     text = " ".join(html.unescape(_HTML_TAG.sub(" ", raw)).split()).strip(" |")
     # WordPress가 붙이는 "더 보기" 꼬리는 정보가 없으므로 뗍니다.
-    text = re.sub(r"\s*(\[(?:…|&hellip;|\.\.\.)\]|The post .*)$", "", text).strip()
+    text = re.sub(
+        r"\s*(\[(?:…|&hellip;|\.\.\.)\]|The post .+ appeared first on .+)$", "", text
+    ).strip()
     if len(text) <= limit:
         return text
     cut = text[:limit]
@@ -885,6 +887,20 @@ def format_slack_payload(
     }
 
 
+class SlackRejectedError(RuntimeError):
+    """Slack이 메시지 자체를 거부함(HTTP 4xx, 429 제외). 같은 내용으로 재시도해도 실패합니다."""
+
+
+def _fallback_payload(feed_title: str, items: list[Entry]) -> dict[str, Any]:
+    """Block Kit 없이 제목·링크만 담은 최소 메시지. 블록이 거부될 때 대신 보냅니다."""
+    lines = [f"📢 {_slack_escape(_clean_feed_title(feed_title))} 새 글 {len(items)}건"]
+    for e in items:
+        title = _slack_escape(entry_title(e) or "(제목 없음)")
+        link = entry_link(e)
+        lines.append(f"• {title}" + (f"\n  {_slack_escape(link)}" if link else ""))
+    return {"text": "\n".join(lines), "unfurl_links": False, "unfurl_media": False}
+
+
 def send_to_slack(webhook_url: str, payload: dict[str, Any], *, dry_run: bool) -> None:
     if dry_run:
         for att in payload.get("attachments", []):
@@ -927,6 +943,8 @@ def send_to_slack(webhook_url: str, payload: dict[str, Any], *, dry_run: bool) -
     status = getattr(resp, "status_code", 0)
     if isinstance(status, int) and status >= 400:
         body = (getattr(resp, "text", "") or "")[:200]
+        if 400 <= status < 500 and status != 429:
+            raise SlackRejectedError(f"Slack HTTP {status}: {body}")
         raise RuntimeError(f"Slack HTTP {status}: {body}")
 
 
@@ -1169,7 +1187,19 @@ def _dispatch_items(
             index=idx,
             total=len(chunks),
         )
-        send_to_slack(cfg.slack_webhook_url or "", payload, dry_run=cfg.dry_run)
+        try:
+            send_to_slack(cfg.slack_webhook_url or "", payload, dry_run=cfg.dry_run)
+        except SlackRejectedError as e:
+            # Slack이 메시지를 거부하면(형식 문제 등) 같은 내용은 매 실행 다시 거부되어,
+            # 그 피드의 이후 글이 영영 전달되지 않습니다. 제목·링크만 담은 최소 메시지로
+            # 한 번 더 보내고, 이것도 거부되면 실패로 처리합니다.
+            LOG.warning("Slack이 메시지를 거부해 단순 형식으로 다시 보냅니다: %s", e)
+            _gh_annotation("warning", f"Slack이 메시지 형식을 거부해 단순 형식으로 보냄: {e}")
+            send_to_slack(
+                cfg.slack_webhook_url or "",
+                _fallback_payload(feed_title, chunk),
+                dry_run=cfg.dry_run,
+            )
 
         # 이 청크의 Slack 전송이 성공했으므로 즉시 집계에 반영합니다.
         # (이후 청크에서 실패해도 이미 전달된 항목 수는 보존됩니다.)
@@ -1339,7 +1369,12 @@ def _extend_with_older_pages(
         try:
             parsed = fetch_feed(_paged_url(feed_url, page), verify_ssl=cfg.verify_ssl)
         except Exception as e:
-            LOG.warning("이전 페이지 %d를 가져오지 못했습니다(%s): %s", page, feed_url, e)
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status == 404 or "항목이 없습니다" in str(e):
+                # WordPress는 마지막 페이지 다음을 404(또는 빈 피드)로 답합니다. 정상 종료입니다.
+                LOG.info("이전 페이지 %d가 없어 여기까지 읽었습니다: %s", page, feed_url)
+            else:
+                LOG.warning("이전 페이지 %d를 가져오지 못했습니다(%s): %s", page, feed_url, e)
             break
         older = [e for e in (parsed.entries or []) if entry_uid(e) not in seen]
         if not older:
@@ -1426,6 +1461,7 @@ def _process_feed(
         LOG.info("첫 실행 기준점 저장: %s", newest_id)
         return 0
 
+    first_page = entries
     if not any(_is_bookmark(e, last_seen_id) for e in entries):
         entries = _extend_with_older_pages(
             cfg, feed_url, entries, last_seen_id, last_published, summary
@@ -1445,10 +1481,13 @@ def _process_feed(
             feed_url,
         )
         items: list[Entry] = []
-        if cfg.on_state_miss == "send" and entries:
-            # 피드에 보이는 항목을 모두 새 글로 간주(다른 피드에서 보낸 건 제외)
+        if cfg.on_state_miss == "send" and first_page:
+            # 첫 페이지(최신 10개)를 새 글로 간주(다른 피드에서 보낸 건 제외). 이전 페이지까지
+            # 보내면 기준 글을 못 찾은 것만으로 최대 40개의 옛 글이 한꺼번에 나갑니다.
             items = [
-                e for e in reversed(entries) if not _entry_already_sent(e, sent_ids, sent_articles)
+                e
+                for e in reversed(first_page)
+                if not _entry_already_sent(e, sent_ids, sent_articles)
             ]
             try:
                 _dispatch_items(
