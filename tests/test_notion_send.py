@@ -134,9 +134,8 @@ def test_dict_entry_published_parsed_formats_date(monkeypatch):
     assert len(callouts) == 1
     texts = [rt["text"]["content"] for rt in callouts[0]["callout"]["rich_text"]]
     joined = "".join(texts)
-    # published_parsed(UTC 12:34)는 KST로 바꿔 표시합니다(Slack과 같은 기준).
-    assert "2024-01-01 21:34 KST" in joined
-    assert "12:34" not in joined
+    # 이 사이트의 pubDate는 한국 시각을 +0000으로 표시하므로 시각을 그대로 KST로 보여 줍니다.
+    assert "2024-01-01 12:34 KST" in joined
 
 
 def _callout_text(monkeypatch, entry) -> str:
@@ -149,8 +148,21 @@ def _callout_text(monkeypatch, entry) -> str:
     return "".join(rt["text"]["content"] for rt in callout["callout"]["rich_text"])
 
 
-def test_date_crossing_midnight_uses_korean_date(monkeypatch):
-    """KST 새벽(UTC 전날 오후)에 올라온 글은 KST 날짜로 표시되어야 합니다(이전엔 하루 앞당겨짐)."""
+def test_site_pubdate_is_shown_as_korean_wall_clock(monkeypatch):
+    """gsai.snu.ac.kr의 pubDate(13:51 +0000)는 실제로 한국 시각 13:51입니다(9시간 더하면 안 됨)."""
+    entry = {
+        "title": "공지",
+        "link": "http://x/2",
+        "published": "Tue, 08 Dec 2026 13:51:00 +0000",
+        "published_parsed": (2026, 12, 8, 13, 51, 0, 0, 1, 0),
+    }
+    text = _callout_text(monkeypatch, entry)
+    assert "2026-12-08 13:51 KST" in text
+
+
+def test_correct_utc_feed_is_converted_when_flag_off(monkeypatch):
+    """FEED_PUBDATE_IS_KST=false(올바른 UTC 피드)면 KST로 변환하며 자정을 넘깁니다."""
+    monkeypatch.setattr(gn, "_FEED_PUBDATE_IS_KST", False)
     entry = {
         "title": "새벽 공지",
         "link": "http://x/2",
