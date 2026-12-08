@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 # 아래 서드파티 심볼들은 선택적(지연) import입니다. 라이브러리가 설치돼 있으면
 # 실제 객체가, 없으면 None이 바인딩됩니다. 고전적인 try/except import 관용구를
@@ -1171,6 +1172,7 @@ class _RunSummary:
     fetch_failures: int = 0
     slack_failures: int = 0
     state_recoveries: int = 0
+    extra_pages: int = 0
     notion_failures: int = 0
     # 실행 결과 요약(GitHub Actions 실행 페이지)용 피드별 기록
     feed_labels: dict[str, str] = field(default_factory=dict)
@@ -1234,6 +1236,11 @@ def _run_summary_markdown(
     if summary.state_recoveries:
         lines.append(f"ℹ️ 기준 글이 사라져 발행 시각으로 복구한 피드 {summary.state_recoveries}개")
         lines.append("")
+    if summary.extra_pages:
+        lines.append(
+            f"ℹ️ 최신 10개 밖으로 밀려난 글을 찾으려고 이전 페이지를 {summary.extra_pages}번 더 읽음"
+        )
+        lines.append("")
     lines.append(f"종료 코드 `{exit_code}` · 전송 이력 {history}건")
     return lines
 
@@ -1254,6 +1261,58 @@ def _feed_state_changed(current: Mapping[str, Any], desired: Mapping[str, Any]) 
     의미 없는 커밋이 쌓이므로, 기록 전에 이 검사를 통과해야 합니다.
     """
     return any(current.get(key) != desired.get(key) for key in ("last_id", "last_published"))
+
+
+# 기준 글이 피드 첫 페이지(최신 10개)에 없을 때 더 읽을 이전 페이지 수(기본 3 → 최대 40개).
+_FEED_EXTRA_PAGES = max(0, _parse_int(os.getenv("FEED_EXTRA_PAGES"), 3))
+
+
+def _paged_url(feed_url: str, page: int) -> str:
+    """WordPress 피드의 n번째 페이지 주소(?paged=n). 기존 쿼리는 유지합니다."""
+    parts = urlsplit(feed_url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "paged"]
+    query.append(("paged", str(page)))
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def _extend_with_older_pages(
+    cfg: Config,
+    feed_url: str,
+    entries: list[Entry],
+    last_seen_id: str,
+    last_published: str | None,
+    summary: _RunSummary,
+) -> list[Entry]:
+    """기준 글이 첫 페이지에 없을 때 이전 페이지를 이어 읽습니다.
+
+    실행 간격(GitHub 예약은 9~26시간)에 한 피드에 10개 넘게 올라오면 기준 글과 그 사이
+    글들이 첫 페이지 밖으로 밀려나, 첫 페이지만 보면 밀려난 글을 영영 놓칩니다.
+    기준 글을 찾거나, 지난 실행의 최신 발행 시각보다 오래된 글까지 읽으면 멈춥니다.
+    (기준 글이 삭제되었을 뿐이면 첫 페이지가 이미 그 시각을 넘으므로 추가 요청이 없습니다.)
+    이전 페이지를 못 가져오면 지금까지 읽은 것으로 진행합니다.
+    """
+    cutoff = _parse_iso_utc(last_published)
+    combined = list(entries)
+    seen = {entry_uid(e) for e in combined}
+    for page in range(2, 2 + _FEED_EXTRA_PAGES):
+        oldest = entry_published_dt(combined[-1]) if combined else None
+        if cutoff is not None and oldest is not None and oldest <= cutoff:
+            break
+        try:
+            parsed = fetch_feed(_paged_url(feed_url, page), verify_ssl=cfg.verify_ssl)
+        except Exception as e:
+            LOG.warning("이전 페이지 %d를 가져오지 못했습니다(%s): %s", page, feed_url, e)
+            break
+        older = [e for e in (parsed.entries or []) if entry_uid(e) not in seen]
+        if not older:
+            break
+        summary.extra_pages += 1
+        combined.extend(older)
+        seen.update(entry_uid(e) for e in older)
+        LOG.info("기준 글이 첫 페이지에 없어 %d페이지를 더 읽었습니다: %s", page, feed_url)
+        if any(_is_bookmark(e, last_seen_id) for e in older):
+            break
+    return combined
 
 
 def _process_feed(
@@ -1328,6 +1387,11 @@ def _process_feed(
         feeds[feed_url] = _feed_state_record(newest_id, entries)
         LOG.info("첫 실행 기준점 저장: %s", newest_id)
         return 0
+
+    if not any(_is_bookmark(e, last_seen_id) for e in entries):
+        entries = _extend_with_older_pages(
+            cfg, feed_url, entries, last_seen_id, last_published, summary
+        )
 
     new_entries, newest_id, found = compute_new_entries(entries, last_seen_id, last_published)
     if found and new_entries and not any(_is_bookmark(e, last_seen_id) for e in entries):
