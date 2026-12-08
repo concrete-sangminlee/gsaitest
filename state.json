@@ -2,9 +2,9 @@
   "version": 1,
   "feeds": {
     "https://gsai.snu.ac.kr/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18653/",
-      "updated_at": "2026-12-04T10:23:10.334281+00:00",
-      "last_published": "2026-12-04T09:05:17+00:00"
+      "last_id": "https://gsai.snu.ac.kr/18656/",
+      "updated_at": "2026-12-08T13:33:38.646333+00:00",
+      "last_published": "2026-12-08T13:51:00+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/": {
       "last_id": "https://gsai.snu.ac.kr/18611/",
@@ -12,9 +12,9 @@
       "last_published": "2026-11-19T15:24:53+00:00"
     },
     "https://gsai.snu.ac.kr/category/board_3_gn_44wycjtw_20201202131822/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18607/",
-      "updated_at": "2026-11-26T09:41:10.492625+00:00",
-      "last_published": "2026-11-19T11:22:07+00:00"
+      "last_id": "https://gsai.snu.ac.kr/18656/",
+      "updated_at": "2026-12-08T13:33:40.778626+00:00",
+      "last_published": "2026-12-08T13:51:00+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-yt0a40XN-20220217142409/feed/": {
       "last_id": "https://gsai.snu.ac.kr/18642/",
@@ -43,8 +43,6 @@
     }
   },
   "sent_articles": {
-    "https://gsai.snu.ac.kr/LG-CNS서울대학교-컴퓨터공학부협동과정-인공지능전공-/": "2026-11-06T07:51:36.912395+00:00",
-    "https://gsai.snu.ac.kr/18585/": "2026-11-06T07:51:36.912395+00:00",
     "https://gsai.snu.ac.kr/채용-서울대학교-인지신경과학-연구실Connectome-/": "2026-11-09T07:51:31.583558+00:00",
     "https://gsai.snu.ac.kr/18588/": "2026-11-09T07:51:31.583558+00:00",
     "https://gsai.snu.ac.kr/2027학년도-관정이종환교육재단-기존신규-대학원-장학생/": "2026-11-09T07:51:31.583558+00:00",
@@ -69,6 +67,7 @@
     "https://gsai.snu.ac.kr/18627/": "2026-11-25T09:44:36.435474+00:00",
     "https://gsai.snu.ac.kr/18635/": "2026-12-02T06:11:46.136484+00:00",
     "https://gsai.snu.ac.kr/18642/": "2026-12-03T19:45:12.202117+00:00",
-    "https://gsai.snu.ac.kr/18653/": "2026-12-04T10:23:10.334249+00:00"
+    "https://gsai.snu.ac.kr/18653/": "2026-12-04T10:23:10.334249+00:00",
+    "https://gsai.snu.ac.kr/18656/": "2026-12-08T13:33:38.646308+00:00"
   }
 }
