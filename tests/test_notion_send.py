@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import pytest
+
 import gsai_notifier as gn
 
 # 정규화를 통과하는 유효한 32자 hex 페이지 ID.
@@ -132,5 +134,70 @@ def test_dict_entry_published_parsed_formats_date(monkeypatch):
     assert len(callouts) == 1
     texts = [rt["text"]["content"] for rt in callouts[0]["callout"]["rich_text"]]
     joined = "".join(texts)
-    # published_parsed 튜플에서 파생된 '%Y-%m-%d %H:%M' 포맷이 포함되어야 합니다.
-    assert "2024-01-01 12:34" in joined
+    # published_parsed(UTC 12:34)는 KST로 바꿔 표시합니다(Slack과 같은 기준).
+    assert "2024-01-01 21:34 KST" in joined
+    assert "12:34" not in joined
+
+
+def _callout_text(monkeypatch, entry) -> str:
+    monkeypatch.setattr(gn, "Client", _FakeClient)
+    gn.send_to_notion(
+        token="fake-token", page_id=_PAGE_ID, feed_title="피드", items=[entry], dry_run=False
+    )
+    blocks = [b for chunk in _FakeClient.last_instance.blocks.children.calls for b in chunk]
+    callout = [b for b in blocks if b["type"] == "callout"][0]
+    return "".join(rt["text"]["content"] for rt in callout["callout"]["rich_text"])
+
+
+def test_date_crossing_midnight_uses_korean_date(monkeypatch):
+    """KST 새벽(UTC 전날 오후)에 올라온 글은 KST 날짜로 표시되어야 합니다(이전엔 하루 앞당겨짐)."""
+    entry = {
+        "title": "새벽 공지",
+        "link": "http://x/2",
+        "published": "Tue, 01 Dec 2026 16:30:00 +0000",
+        "published_parsed": (2026, 12, 1, 16, 30, 0, 0, 1, 0),
+    }
+    text = _callout_text(monkeypatch, entry)
+    assert "2026-12-02 01:30 KST" in text
+
+
+def test_callout_includes_board_and_excerpt_like_slack(monkeypatch):
+    entry = {
+        "title": "장학금 안내",
+        "link": "http://x/3",
+        "tags": [{"term": "분류되지 않음"}, {"term": "장학/국제"}],
+        "summary": "<p>신청기한: 12/11 18시까지</p>",
+    }
+    text = _callout_text(monkeypatch, entry)
+    assert "🏷️ 장학/국제" in text and "분류되지 않음" not in text
+    assert "신청기한: 12/11 18시까지" in text
+
+
+def test_invalid_page_id_is_rejected_before_any_api_call(monkeypatch):
+    monkeypatch.setattr(gn, "Client", _FakeClient)
+    _FakeClient.last_instance = None
+    with pytest.raises(ValueError):
+        gn.send_to_notion(token="t", page_id="not-a-page", feed_title="f", items=[], dry_run=False)
+    assert _FakeClient.last_instance is None
+
+
+def test_api_failure_raises_runtime_error_without_token(monkeypatch):
+    class _Boom(_FakeClient):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+
+            def fail(**_k):
+                raise RuntimeError("API token is invalid.")
+
+            self.blocks.children.append = fail
+
+    monkeypatch.setattr(gn, "Client", _Boom)
+    with pytest.raises(RuntimeError, match="Notion API 실패") as info:
+        gn.send_to_notion(
+            token="secret_tok_123",
+            page_id=_PAGE_ID,
+            feed_title="f",
+            items=[{"title": "t"}],
+            dry_run=False,
+        )
+    assert "secret_tok_123" not in str(info.value)
