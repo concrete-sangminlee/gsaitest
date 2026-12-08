@@ -229,7 +229,7 @@ Notion 전송 실패는 **경고**로 표시됩니다(Notion은 부가 기능이
 - `QUIET_HOURS`: 보내지 않을 시간대(KST, 예: `22-8`, 기본 꺼짐)
 - `USER_AGENT`: 피드 요청의 User-Agent(기본은 브라우저 형식 — 봇 형식은 학교 방화벽이 막음)
 - `HTTP_RETRIES`, `HTTP_BACKOFF`, `HTTP_BACKOFF_MAX`: 일시적 오류 재시도 횟수·대기
-- `SLACK_EXCERPT_CHARS`: 메시지에 붙일 본문 앞부분 길이(기본 120, 0이면 끔)
+- `SLACK_EXCERPT_CHARS`: Slack 메시지·Notion에 붙일 본문 앞부분 길이(기본 120, 0이면 끔)
 - `FEED_EXTRA_PAGES`: 기준 글이 최신 10개 밖으로 밀려났을 때 더 읽을 이전 페이지 수(기본 3, 0이면 끔)
 - `VERIFY_SSL`: SSL 검증(기본 true)
 - `DRY_RUN`: true면 Slack 전송 대신 콘솔 출력

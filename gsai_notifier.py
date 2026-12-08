@@ -896,7 +896,7 @@ def send_to_slack(webhook_url: str, payload: dict[str, Any], *, dry_run: bool) -
                     for el in block["elements"]:
                         print(f"  {el.get('text', '')}")
                 elif btype == "section":
-                    print(f"  {block['text']['text']}")
+                    print(f"  {html.unescape(block['text']['text'])}")
                 elif btype == "divider":
                     print(f"  {'─' * 40}")
                 elif btype == "actions":
@@ -1027,22 +1027,15 @@ def send_to_notion(
         link = entry_link(entry)
         pub = entry_pub(entry)
 
-        # 날짜 포맷팅 (간단하게)
-        date_str = ""
-        if pub:
-            try:
-                # Slack 경로(_format_date_kr)와 동일하게 .get() 기반으로 파싱합니다.
-                # feedparser 항목뿐 아니라 평범한 dict/Mapping 항목에서도 안전합니다.
-                parsed_time = entry.get("published_parsed") or entry.get("updated_parsed")
-                if parsed_time:
-                    y, mo, d, h, mi, s = parsed_time[:6]
-                    dt = datetime(y, mo, d, h, mi, s, tzinfo=timezone.utc)
-                    date_str = dt.strftime("%Y-%m-%d %H:%M")
-                else:
-                    # 문자열에서 간단히 추출
-                    date_str = pub[:16] if len(pub) >= 16 else pub
-            except Exception:
-                date_str = pub[:16] if len(pub) >= 16 else pub
+        # 발행 시각은 KST로 표시합니다. feedparser의 published_parsed는 UTC라 그대로 쓰면
+        # 한국 시각 00~09시에 올라온 글의 날짜가 하루 앞당겨집니다(Slack은 KST로 표시).
+        published = entry_published_dt(entry)
+        if published is not None:
+            date_str = published.astimezone(_KST).strftime("%Y-%m-%d %H:%M KST")
+        else:
+            date_str = pub[:16]
+        categories = entry_categories(entry)
+        excerpt = entry_excerpt(entry, _SLACK_EXCERPT_CHARS)
 
         # Callout 블록의 rich_text 구성
         rich_text_parts: list[dict[str, Any]] = []
@@ -1055,6 +1048,24 @@ def send_to_notion(
                 "annotations": {"bold": True},
             }
         )
+
+        # 게시판(카테고리)과 본문 앞부분 — Slack 메시지와 같은 정보
+        if categories:
+            rich_text_parts.append(
+                {
+                    "type": "text",
+                    "text": {"content": f"\n🏷️ {', '.join(categories)}"},
+                    "annotations": {"bold": False},
+                }
+            )
+        if excerpt:
+            rich_text_parts.append(
+                {
+                    "type": "text",
+                    "text": {"content": f"\n{excerpt}"},
+                    "annotations": {"bold": False, "color": "gray"},
+                }
+            )
 
         # 날짜가 있으면 추가
         if date_str:
@@ -1591,6 +1602,9 @@ def main() -> int:
         cfg = load_config()
     except Exception as e:
         print(f"[config error] {e}", file=sys.stderr)
+        # 시크릿 누락 같은 설정 오류는 실행 페이지에서 바로 보이게 합니다.
+        _gh_annotation("error", f"설정 오류: {e}")
+        _write_step_summary(["## 📢 GSAI 알림 실행 결과", "", f"❌ 설정 오류: {_md_cell(str(e))}"])
         return 1
     return run_once(cfg)
 
