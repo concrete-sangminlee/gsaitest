@@ -267,6 +267,8 @@ mypy gsai_notifier.py
 
 ```bash
 pytest -q
+# CI와 같은 기준(branch 커버리지 95% 이상)
+pytest --cov=gsai_notifier --cov-branch --cov-report=term-missing --cov-fail-under=95
 ```
 
 테스트는 **네트워크 접속 없이** 오프라인으로 동작합니다. 피드 조회와 Slack/Notion 전송을 가짜로

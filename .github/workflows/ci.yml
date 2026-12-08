@@ -44,4 +44,5 @@ jobs:
         run: mypy gsai_notifier.py
 
       - name: Pytest
-        run: pytest
+        # branch 커버리지가 95% 아래로 떨어지면 실패합니다(테스트 없는 코드 유입 방지).
+        run: pytest --cov=gsai_notifier --cov-branch --cov-report=term-missing --cov-fail-under=95

@@ -1,11 +1,11 @@
 # Development / verification tooling.
 #
-# NOTE: These tools are pre-installed in the sandbox toolchain
-# (~/.pyenv/versions/3.11.15/bin/). Installing them via pip requires
-# network access, which is not available inside the sandbox.
+# 설치: pip install -r requirements.txt -r requirements-dev.txt
 ruff==0.17.6
 mypy==2.4.1
 pytest==9.2.0
+# 커버리지 측정. CI는 branch 커버리지 95% 미만이면 실패합니다.
+pytest-cov==7.1.0
 # Type stubs for `requests` so `mypy gsai_notifier.py` is clean in CI
 # (where the real deps are pip-installed). Not required offline.
 types-requests==2.33.0.20261030
