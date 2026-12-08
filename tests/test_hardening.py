@@ -238,3 +238,87 @@ def test_empty_feed_without_waf_marker_reports_no_entries(fake_requests, sleeps,
     fake_requests.get = lambda *a, **k: _Resp(200, content=b"<rss></rss>")
     with pytest.raises(RuntimeError, match="항목이 없습니다"):
         gn.fetch_feed("https://feed", verify_ssl=True)
+
+
+# --- Slack이 메시지를 거부할 때(4xx) 단순 형식으로 대체 ---
+
+
+def _dispatch_cfg(tmp_path):
+    return gn.Config(
+        slack_webhook_url="https://hooks.slack.com/x",
+        feed_urls=[],
+        state_file=tmp_path / "s.json",
+        initial_notify_count=0,
+        max_items_per_message=10,
+        on_state_miss="skip",
+        verify_ssl=True,
+        dry_run=False,
+        notion_token=None,
+        notion_page_id=None,
+    )
+
+
+def test_rejected_blocks_fall_back_to_plain_text(tmp_path, monkeypatch, capsys):
+    """형식 문제로 거부된 메시지가 매 실행 같은 이유로 실패해 피드가 영영 막히지 않게 합니다."""
+    sent: list[dict] = []
+
+    def fake_slack(url, payload, *, dry_run):
+        if "attachments" in payload:
+            raise gn.SlackRejectedError("Slack HTTP 400: invalid_blocks")
+        sent.append(payload)
+
+    monkeypatch.setattr(gn, "send_to_slack", fake_slack)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    marked: list = []
+    items = [{"title": "A & B", "link": "https://x/1/"}]
+    gn._dispatch_items(
+        _dispatch_cfg(tmp_path),
+        "장학/국제 Archives - 사이트",
+        items,
+        feed_url="f",
+        site_url="",
+        summary=gn._RunSummary(),
+        on_sent=marked.append,
+    )
+    assert sent == [
+        {
+            "text": "📢 장학/국제 새 글 1건\n• A &amp; B\n  https://x/1/",
+            "unfurl_links": False,
+            "unfurl_media": False,
+        }
+    ]
+    assert marked == [items]  # 전달된 것으로 기록
+    assert "::warning::Slack이 메시지 형식을 거부해 단순 형식으로 보냄" in capsys.readouterr().out
+
+
+def test_fallback_also_rejected_raises(tmp_path, monkeypatch):
+    def always_reject(url, payload, *, dry_run):
+        raise gn.SlackRejectedError("Slack HTTP 404: no_service")
+
+    monkeypatch.setattr(gn, "send_to_slack", always_reject)
+    with pytest.raises(gn.SlackRejectedError):
+        gn._dispatch_items(
+            _dispatch_cfg(tmp_path),
+            "f",
+            [{"title": "t"}],
+            feed_url="f",
+            site_url="",
+            summary=gn._RunSummary(),
+        )
+
+
+def test_send_to_slack_classifies_4xx_but_not_429_or_5xx(fake_requests, sleeps):
+    fake_requests.post = lambda url, **_k: _Resp(400, text="invalid_blocks")
+    with pytest.raises(gn.SlackRejectedError):
+        gn.send_to_slack("u", {"text": "x"}, dry_run=False)
+    fake_requests.post = lambda url, **_k: _Resp(503, text="down")
+    with pytest.raises(RuntimeError) as info:
+        gn.send_to_slack("u", {"text": "x"}, dry_run=False)
+    assert not isinstance(info.value, gn.SlackRejectedError)
+
+
+def test_excerpt_keeps_text_mentioning_the_post():
+    e = {"summary": "We study The post training of LLMs."}
+    assert gn.entry_excerpt(e, 200) == "We study The post training of LLMs."
+    footer = {"summary": "본문 The post 제목 appeared first on 사이트."}
+    assert gn.entry_excerpt(footer, 200) == "본문"

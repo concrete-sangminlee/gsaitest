@@ -47,7 +47,7 @@ def test_commit_step_detects_untracked_state_file():
 def test_push_is_retried_with_rebase():
     block = _step_block("Commit state.json (if changed)")
     assert "git push origin HEAD:main" in block
-    assert "git pull --rebase origin main" in block
+    assert "git pull --rebase -X theirs origin main" in block
 
 
 def test_runs_are_serialized():

@@ -56,6 +56,8 @@ def harness(tmp_path, monkeypatch):
         requested.append(url)
         if url not in site:
             raise RuntimeError(f"피드에 항목이 없습니다: {url}")
+        if isinstance(site[url], Exception):
+            raise site[url]
         return site[url]
 
     def fake_slack(webhook_url, payload, *, dry_run):
@@ -149,7 +151,8 @@ def test_deleted_bookmark_does_not_page_when_first_page_is_already_older(harness
 def test_older_page_failure_falls_back_gracefully(harness, caplog):
     site, requested, sent, run, _state = harness
     pages = _site(newest=30)
-    site[FEED] = pages[FEED]  # 2페이지 이후는 가져오기 실패
+    site[FEED] = pages[FEED]
+    site[gn._paged_url(FEED, 2)] = ConnectionError("connection reset")  # 진짜 장애
     with caplog.at_level("WARNING", logger="gsai_notifier"):
         assert run(bookmark=15, last_published=15) == 0
     assert "이전 페이지 2를 가져오지 못했습니다" in caplog.text
@@ -172,3 +175,49 @@ def test_extra_pages_can_be_disabled(harness, monkeypatch):
     monkeypatch.setattr(gn, "_FEED_EXTRA_PAGES", 0)
     assert run(bookmark=15, last_published=15) == 0
     assert requested == [FEED]
+
+
+def test_end_of_feed_404_is_not_a_warning(harness, caplog):
+    """마지막 페이지 다음(404)은 정상 종료라 경고를 남기지 않습니다."""
+
+    class _Resp:
+        status_code = 404
+
+    class _HTTPError(Exception):
+        response = _Resp()
+
+    site, _requested, sent, run, _state = harness
+    pages = _site(newest=15)  # 1~2페이지만 있음
+    site.update(pages)
+    site[gn._paged_url(FEED, 3)] = _HTTPError("404 Not Found")
+    with caplog.at_level("INFO", logger="gsai_notifier"):
+        assert run(bookmark=999) == 0  # 어디에도 없는 기준 글(예전 상태)
+    assert "이전 페이지 3가 없어 여기까지 읽었습니다" in caplog.text
+    assert "가져오지 못했습니다" not in caplog.text
+
+
+def test_state_miss_send_mode_sends_only_first_page(harness, monkeypatch, tmp_path):
+    """ON_STATE_MISS=send여도 기준 글을 못 찾은 것만으로 이전 페이지 글까지 쏟아내지 않습니다."""
+    import json as _json
+
+    site, _requested, sent, _run, _state = harness
+    site.update(_site(newest=45))
+    state_file = tmp_path / "s2.json"
+    state_file.write_text(
+        _json.dumps({"version": 1, "feeds": {FEED: {"last_id": "https://gsai.snu.ac.kr/999/"}}}),
+        encoding="utf-8",
+    )
+    cfg = gn.Config(
+        slack_webhook_url="x",
+        feed_urls=[FEED],
+        state_file=state_file,
+        initial_notify_count=0,
+        max_items_per_message=50,
+        on_state_miss="send",
+        verify_ssl=True,
+        dry_run=True,
+        notion_token=None,
+        notion_page_id=None,
+    )
+    assert gn.run_once(cfg) == 0
+    assert len(sent) == 10  # 이전 코드는 40건
