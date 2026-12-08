@@ -738,18 +738,30 @@ def compute_new_entries(
     return [], newest_id, False
 
 
+# gsai.snu.ac.kr의 RSS 발행 시각(pubDate)은 한국 시각을 UTC(+0000)로 잘못 표시합니다.
+# 글 페이지의 article:published_time과 article:modified_time을 대조하면, 수정하지 않은 글
+# 13개 모두 발행 시각이 수정 시각(올바른 UTC)보다 정확히 9시간 늦습니다(2026-12 확인).
+# 그대로 UTC로 믿고 KST로 바꾸면 9시간이 두 번 더해져 오후 3시 이후 글이 다음 날로 표시됩니다.
+# 표시할 때만 이 값으로 보정합니다(모든 글이 같은 만큼 밀려 있어 글끼리 비교하는 로직은 무관).
+# 사이트가 시간대 설정을 고치면 FEED_PUBDATE_IS_KST=false로 끄세요.
+_FEED_PUBDATE_IS_KST = _parse_bool(os.getenv("FEED_PUBDATE_IS_KST"), True)
+
+
+def entry_published_kst(entry: Entry) -> datetime | None:
+    """화면에 보여 줄 발행 시각(KST)."""
+    dt = entry_published_dt(entry)
+    if dt is None:
+        return None
+    if _FEED_PUBDATE_IS_KST:
+        return dt.replace(tzinfo=_KST)
+    return dt.astimezone(_KST)
+
+
 def _format_date_kr(pub_str: str, entry: Entry) -> str:
-    """날짜 문자열을 한국식 포맷으로 변환합니다."""
-    try:
-        parsed_time = entry.get("published_parsed") or entry.get("updated_parsed")
-        if parsed_time:
-            y, mo, d, h, mi, s = parsed_time[:6]
-            dt = datetime(y, mo, d, h, mi, s, tzinfo=timezone.utc)
-            kst = timezone(timedelta(hours=9))
-            dt_kst = dt.astimezone(kst)
-            return dt_kst.strftime("%Y. %m. %d")
-    except Exception:
-        pass
+    """발행 날짜를 한국식(2026. 12. 08)으로. 시각을 해석할 수 없으면 원문 앞 10자."""
+    published = entry_published_kst(entry)
+    if published is not None:
+        return published.strftime("%Y. %m. %d")
     return pub_str[:10] if pub_str else ""
 
 
@@ -1047,9 +1059,9 @@ def send_to_notion(
 
         # 발행 시각은 KST로 표시합니다. feedparser의 published_parsed는 UTC라 그대로 쓰면
         # 한국 시각 00~09시에 올라온 글의 날짜가 하루 앞당겨집니다(Slack은 KST로 표시).
-        published = entry_published_dt(entry)
+        published = entry_published_kst(entry)
         if published is not None:
-            date_str = published.astimezone(_KST).strftime("%Y-%m-%d %H:%M KST")
+            date_str = published.strftime("%Y-%m-%d %H:%M KST")
         else:
             date_str = pub[:16]
         categories = entry_categories(entry)

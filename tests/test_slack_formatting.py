@@ -153,3 +153,29 @@ def test_process_feed_passes_clean_title_to_notion(tmp_path, monkeypatch):
     )
     assert gn.run_once(cfg) == 0
     assert seen == ["장학/국제"]
+
+
+# --- 발행 날짜 표시: 사이트의 pubDate는 한국 시각을 +0000으로 표시 ---
+
+
+def _dated(hour: int) -> dict:
+    e = _entry("공지")
+    e["published_parsed"] = (2026, 11, 20, hour, 19, 0, 0, 0, 0)
+    return e
+
+
+def test_afternoon_post_keeps_its_own_date():
+    """한국 시각 16:19 글(pubDate 16:19 +0000)이 다음 날(11/21)로 표시되던 문제."""
+    assert _sections(_payload([_dated(16)]))[0].endswith("📅 2026. 11. 20")
+
+
+def test_flag_off_converts_utc_to_kst(monkeypatch):
+    monkeypatch.setattr(gn, "_FEED_PUBDATE_IS_KST", False)
+    assert _sections(_payload([_dated(16)]))[0].endswith("📅 2026. 11. 21")
+
+
+def test_published_kst_helper():
+    from datetime import datetime
+
+    assert gn.entry_published_kst(_dated(16)) == datetime(2026, 11, 20, 16, 19, tzinfo=gn._KST)
+    assert gn.entry_published_kst({"title": "t"}) is None
