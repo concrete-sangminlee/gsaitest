@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """
-GSAI(https://gsai.snu.ac.kr) RSS/Atom 피드의 새 글을 감지해 Slack으로 알리는 스크립트입니다.
+GSAI(https://gsai.snu.ac.kr) 게시판의 새 글을 Slack(및 선택적으로 Notion)으로 알리는 봇입니다.
 
-핵심 아이디어(비유):
-- RSS 피드는 “신문 배달 목록”이고,
-- 상태 파일(state.json)은 “어제 어디까지 읽었는지 표시해둔 책갈피”입니다.
-- 매번 피드를 읽고 책갈피 이후의 항목만 Slack으로 보내면 됩니다.
+흐름:
+1. FEED_URLS의 WordPress RSS 피드를 읽습니다(학교 방화벽 때문에 브라우저 User-Agent 사용).
+2. state.json의 피드별 기준 글(last_id) 이후 글만 새 글로 고릅니다. 기준 글이 사라지면
+   발행 시각(last_published)으로, 최신 10개 밖으로 밀려나면 이전 페이지(?paged=N)로 복구합니다.
+3. sent_articles(30일)로 피드 간·실행 간 중복을 걸러 Slack에 보내고, 보낸 즉시 기록합니다.
+4. state.json은 실제로 바뀐 경우에만 씁니다(GitHub Actions가 커밋).
 
-필수 환경변수:
-- SLACK_WEBHOOK_URL: Slack Incoming Webhook URL (DRY_RUN=true면 없어도 됨)
+설정은 환경변수로 하며 전체 목록과 기본값은 env.example과 README.md에 있습니다.
+필수는 SLACK_WEBHOOK_URL 하나입니다(DRY_RUN=true면 생략 가능).
 
-주요 환경변수:
-- FEED_URLS: 감시할 피드 URL(쉼표 구분), 기본값: https://gsai.snu.ac.kr/feed/
-- STATE_FILE: 마지막으로 본 글 ID 저장 경로, 기본값: .state/state.json
+종료 코드: 0 정상, 1 설정 오류, 2 피드 실패, 3 Slack 실패, 4 state.json 손상.
 
 실행 예:
   python gsai_notifier.py
-  DRY_RUN=true python gsai_notifier.py
+  DRY_RUN=true INITIAL_NOTIFY_COUNT=2 python gsai_notifier.py
 """
 
 from __future__ import annotations
