@@ -2,9 +2,9 @@
   "version": 1,
   "feeds": {
     "https://gsai.snu.ac.kr/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18669/",
-      "updated_at": "2026-12-17T07:25:47.931390+00:00",
-      "last_published": "2026-12-17T11:09:11+00:00"
+      "last_id": "https://gsai.snu.ac.kr/2027-1-삼성꿈-장학재단-글로벌-장학생-선발-안내1/",
+      "updated_at": "2026-12-18T13:04:54.130544+00:00",
+      "last_published": "2026-12-18T16:53:37+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/": {
       "last_id": "https://gsai.snu.ac.kr/18611/",
@@ -17,9 +17,9 @@
       "last_published": "2026-12-08T13:51:00+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-yt0a40XN-20220217142409/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18642/",
-      "updated_at": "2026-12-03T19:45:17.944011+00:00",
-      "last_published": "2026-12-03T10:24:05+00:00"
+      "last_id": "https://gsai.snu.ac.kr/2027-1-삼성꿈-장학재단-글로벌-장학생-선발-안내1/",
+      "updated_at": "2026-12-18T13:05:01.293608+00:00",
+      "last_published": "2026-12-18T16:53:37+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-4q7I1Z6R-20220215145657/feed/": {
       "last_id": "https://gsai.snu.ac.kr/18627/",
@@ -62,6 +62,8 @@
     "https://gsai.snu.ac.kr/18653/": "2026-12-04T10:23:10.334249+00:00",
     "https://gsai.snu.ac.kr/18656/": "2026-12-08T13:33:38.646308+00:00",
     "https://gsai.snu.ac.kr/18664/": "2026-12-17T07:25:47.931360+00:00",
-    "https://gsai.snu.ac.kr/18669/": "2026-12-17T07:25:47.931360+00:00"
+    "https://gsai.snu.ac.kr/18669/": "2026-12-17T07:25:47.931360+00:00",
+    "https://gsai.snu.ac.kr/2027-1-삼성꿈-장학재단-글로벌-장학생-선발-안내1/": "2026-12-18T13:04:54.130511+00:00",
+    "https://gsai.snu.ac.kr/?p=18674": "2026-12-18T13:04:54.130511+00:00"
   }
 }
