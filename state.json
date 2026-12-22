@@ -2,8 +2,8 @@
   "version": 1,
   "feeds": {
     "https://gsai.snu.ac.kr/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/2027학년도-1학기-창업학점제-신청-안/",
-      "updated_at": "2026-12-22T02:17:03.492774+00:00",
+      "last_id": "https://gsai.snu.ac.kr/18679/",
+      "updated_at": "2026-12-22T09:15:11.359094+00:00",
       "last_published": "2026-12-22T09:57:10+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/": {
@@ -12,8 +12,8 @@
       "last_published": "2026-11-19T15:24:53+00:00"
     },
     "https://gsai.snu.ac.kr/category/board_3_gn_44wycjtw_20201202131822/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/2027학년도-1학기-창업학점제-신청-안/",
-      "updated_at": "2026-12-22T02:17:06.094478+00:00",
+      "last_id": "https://gsai.snu.ac.kr/18679/",
+      "updated_at": "2026-12-22T09:15:14.025181+00:00",
       "last_published": "2026-12-22T09:57:10+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-yt0a40XN-20220217142409/feed/": {
@@ -58,8 +58,8 @@
     "https://gsai.snu.ac.kr/18664/": "2026-12-17T07:25:47.931360+00:00",
     "https://gsai.snu.ac.kr/18669/": "2026-12-17T07:25:47.931360+00:00",
     "https://gsai.snu.ac.kr/2027-1-삼성꿈-장학재단-글로벌-장학생-선발-안내1/": "2026-12-18T13:04:54.130511+00:00",
-    "https://gsai.snu.ac.kr/?p=18674": "2026-12-18T13:04:54.130511+00:00",
+    "https://gsai.snu.ac.kr/18674/": "2026-12-18T13:04:54.130511+00:00",
     "https://gsai.snu.ac.kr/2027학년도-1학기-창업학점제-신청-안/": "2026-12-22T02:17:03.492740+00:00",
-    "https://gsai.snu.ac.kr/?p=18679": "2026-12-22T02:17:03.492740+00:00"
+    "https://gsai.snu.ac.kr/18679/": "2026-12-22T02:17:03.492740+00:00"
   }
 }
