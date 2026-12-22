@@ -481,6 +481,17 @@ def fetch_feed(url: str, *, verify_ssl: bool) -> Any:
 # WordPress가 글 번호로 만든 주소(예: https://gsai.snu.ac.kr/18486/). 글 번호는 사이트
 # 안에서 유일하고 바뀌지 않으므로 글을 구별하는 가장 확실한 값입니다.
 _NUMERIC_PERMALINK = re.compile(r"^https?://[^/?#]+/\d+/?$")
+# 막 올라온 글은 한동안 `/?p=18674`로 나오다가 `/18674/`로 바뀝니다(2026-12 확인).
+_SHORT_PERMALINK = re.compile(r"^(https?://[^/?#]+)/\?p=(\d+)$")
+
+
+def _canonical_post_url(url: str) -> str:
+    """`/?p=번호` 주소를 `/번호/`로 바꿉니다. 그 밖의 값은 그대로 둡니다.
+
+    두 주소를 다르게 보면, 주소가 바뀌는 사이 제목이 고쳐져 guid까지 달라졌을 때
+    이미 보낸 글이 다시 전송됩니다.
+    """
+    return _SHORT_PERMALINK.sub(r"\1/\2/", url.strip())
 
 
 def _legacy_uid(entry: Entry) -> str:
@@ -502,8 +513,10 @@ def entry_uid(entry: Entry) -> str:
     판정되어 조용히 누락됩니다. 글 번호 주소는 그런 충돌이 없습니다.
     """
     link = entry.get("link")
-    if isinstance(link, str) and _NUMERIC_PERMALINK.match(link.strip()):
-        return link.strip()
+    if isinstance(link, str):
+        url = _canonical_post_url(link)
+        if _NUMERIC_PERMALINK.match(url):
+            return url
     return _legacy_uid(entry)
 
 
@@ -625,7 +638,8 @@ def _prune_sent_articles(sent_articles: dict[str, str]) -> dict[str, str]:
     for key, ts in sent_articles.items():
         dt = _parse_iso_utc(ts) if isinstance(ts, str) else None
         if dt is not None and dt >= cutoff:
-            kept.append((key, ts, dt))
+            # 예전에 `?p=번호`로 기록된 이력도 바뀐 주소와 맞도록 통일합니다.
+            kept.append((_canonical_post_url(key), ts, dt))
 
     if len(kept) > _SENT_ARTICLES_MAX_KEYS:
         # 최신 항목이 중복 방지에 더 중요하므로 오래된 것부터 잘라냅니다.
@@ -642,7 +656,7 @@ def _entry_already_sent(
 ) -> bool:
     """한 번이라도 보낸 글인지 uid와 link 모두로 확인합니다."""
     uid = entry_uid(entry)
-    link = entry_link(entry)
+    link = _canonical_post_url(entry_link(entry))
     if uid in sent_ids or uid in sent_articles:
         return True
     if link and (link in sent_ids or link in sent_articles):
@@ -659,7 +673,7 @@ def _mark_entries_sent(
     now = _now_iso()
     for e in entries:
         uid = entry_uid(e)
-        link = entry_link(e)
+        link = _canonical_post_url(entry_link(e))
         sent_ids.add(uid)
         sent_articles[uid] = now
         if link:

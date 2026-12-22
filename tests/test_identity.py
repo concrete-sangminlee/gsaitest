@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+from email.utils import parsedate
 from pathlib import Path
 
 import gsai_notifier as gn
@@ -186,3 +187,77 @@ def test_history_records_one_key_per_post_after_switch(tmp_path, monkeypatch):
     )
     _run(monkeypatch, state_file, [_post(2, "g2"), _post(1, "g1")])
     assert list(_state(state_file)["sent_articles"]) == [f"{SITE}/2/"]
+
+
+# --- 막 올라온 글의 임시 주소(?p=번호) ---
+
+
+def _fresh_post(num: int, guid: str, title: str) -> dict:
+    return {"id": f"{SITE}/{guid}/", "link": f"{SITE}/?p={num}", "title": title}
+
+
+def test_uid_is_the_same_for_short_and_numeric_permalinks():
+    fresh = _fresh_post(18674, "slug", "글")
+    assert gn.entry_uid(fresh) == gn.entry_uid(_post(18674, "slug")) == f"{SITE}/18674/"
+
+
+def test_post_is_not_resent_when_link_and_guid_change_after_sending(tmp_path, monkeypatch):
+    """`?p=18679`로 보낸 글의 제목이 고쳐지고 주소가 `/18679/`가 되어도 다시 보내지 않습니다."""
+    state_file = tmp_path / "state.json"
+    older = _post(18656, "older") | {
+        "published": "Tue, 08 Dec 2026 13:51:00 +0000",
+        "published_parsed": parsedate("Tue, 08 Dec 2026 13:51:00 +0000"),
+    }
+    fresh = _fresh_post(18679, "창업학점제-신청-안", "창업학점제 신청 안") | {
+        "published": "Tue, 22 Dec 2026 09:57:10 +0000",
+        "published_parsed": parsedate("Tue, 22 Dec 2026 09:57:10 +0000"),
+    }
+    fixed = _post(18679, "창업학점제-신청-안내", "창업학점제 신청 안내") | {
+        "published": "Tue, 22 Dec 2026 11:00:00 +0000",
+        "published_parsed": parsedate("Tue, 22 Dec 2026 11:00:00 +0000"),
+    }
+    _run(monkeypatch, state_file, [older])
+    assert _run(monkeypatch, state_file, [fresh, older]) == ["창업학점제 신청 안"]
+    assert _run(monkeypatch, state_file, [fixed, older]) == []
+
+
+def test_history_saved_with_short_permalink_still_prevents_resend(tmp_path, monkeypatch):
+    """이 수정 이전에 `?p=번호`로 저장된 state.json도 그대로 알아봅니다."""
+    state_file = tmp_path / "state.json"
+    now = gn._now_iso()
+    state_file.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "feeds": {
+                    "https://feed.a/": {
+                        "last_id": f"{SITE}/old-guid/",
+                        "updated_at": now,
+                        "last_published": "2026-12-22T09:57:10+00:00",
+                    }
+                },
+                "sent_articles": {f"{SITE}/old-guid/": now, f"{SITE}/?p=18679": now},
+            }
+        ),
+        encoding="utf-8",
+    )
+    fixed = _post(18679, "new-guid") | {
+        "published": "Tue, 22 Dec 2026 11:00:00 +0000",
+        "published_parsed": parsedate("Tue, 22 Dec 2026 11:00:00 +0000"),
+    }
+    older = _post(18656, "older") | {
+        "published": "Tue, 08 Dec 2026 13:51:00 +0000",
+        "published_parsed": parsedate("Tue, 08 Dec 2026 13:51:00 +0000"),
+    }
+    assert _run(monkeypatch, state_file, [fixed, older]) == []
+
+
+def test_two_fresh_posts_sharing_guid_are_both_sent(tmp_path, monkeypatch):
+    """임시 주소일 때도 guid(앞 30자)가 같은 다른 글을 누락하지 않습니다."""
+    state_file = tmp_path / "state.json"
+    older = _post(18600, "older")
+    first = _fresh_post(18701, "same-guid", "첫 공지")
+    second = _fresh_post(18702, "same-guid", "둘째 공지")
+    _run(monkeypatch, state_file, [older])
+    assert _run(monkeypatch, state_file, [first, older]) == ["첫 공지"]
+    assert _run(monkeypatch, state_file, [second, first, older]) == ["둘째 공지"]
