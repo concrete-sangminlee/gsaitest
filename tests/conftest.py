@@ -1,7 +1,7 @@
 """Pytest configuration for the gsai_notifier test suite.
 
 목표: 이 저장소를 어떤 위치에서 pytest로 실행하더라도 `import gsai_notifier`가
-성공하도록 보장합니다. FEAT-002 이후 feedparser/requests/dotenv/notion_client가
+성공하도록 보장합니다. feedparser/requests/dotenv/notion_client가
 없어도 모듈을 import할 수 있으므로, 아래 stub 주입은 방어적 fallback으로만 둡니다.
 """
 

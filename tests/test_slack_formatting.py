@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from helpers import make_config
+
 import gsai_notifier as gn
 
 
@@ -139,18 +141,7 @@ def test_process_feed_passes_clean_title_to_notion(tmp_path, monkeypatch):
     monkeypatch.setattr(gn, "fetch_feed", lambda url, *, verify_ssl: Parsed())
     monkeypatch.setattr(gn, "send_to_slack", lambda *a, **k: None)
     monkeypatch.setattr(gn, "send_to_notion", lambda **k: seen.append(k["feed_title"]))
-    cfg = gn.Config(
-        slack_webhook_url="x",
-        feed_urls=["f"],
-        state_file=state,
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
-        dry_run=True,
-        notion_token="t",
-        notion_page_id="p",
-    )
+    cfg = make_config(state, feed_urls=["f"], notion_token="t", notion_page_id="p")
     assert gn.run_once(cfg) == 0
     assert seen == ["장학/국제"]
 

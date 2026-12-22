@@ -13,53 +13,17 @@ import json
 from pathlib import Path
 
 import pytest
+from helpers import FakeParsed, install_feeds, make_config, read_state
 
 import gsai_notifier as gn
-
-
-class FakeParsed:
-    def __init__(self, entries, *, title="테스트 피드", link="https://example.com"):
-        self.feed = {"title": title, "link": link}
-        self.entries = entries
 
 
 def _entry(uid: str) -> dict:
     return {"id": uid, "link": f"https://x/{uid}", "title": f"글 {uid}"}
 
 
-def _make_config(state_file: Path, **overrides) -> gn.Config:
-    params = dict(
-        slack_webhook_url="https://hooks.slack.com/x",
-        feed_urls=["https://feed.a/"],
-        state_file=state_file,
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
-        dry_run=True,
-        notion_token=None,
-        notion_page_id=None,
-    )
-    params.update(overrides)
-    return gn.Config(**params)
-
-
-def _install_feeds(monkeypatch, mapping: dict):
-    def fake_fetch(url, *, verify_ssl):
-        result = mapping[url]
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-    monkeypatch.setattr(gn, "fetch_feed", fake_fetch)
-
-
 def _write_state(state_file: Path, feeds: dict) -> None:
     state_file.write_text(json.dumps({"version": 1, "feeds": feeds}), encoding="utf-8")
-
-
-def _read_state(state_file: Path) -> dict:
-    return json.loads(state_file.read_text(encoding="utf-8"))
 
 
 def _titles(payloads: list[dict]) -> list[str]:
@@ -79,9 +43,9 @@ def test_later_chunk_failure_does_not_resend_delivered_chunks(tmp_path, monkeypa
     """3개 청크 중 2개 전달 후 실패 → 다음 실행에서는 남은 1개만 전송합니다."""
     state_file = tmp_path / "state.json"
     _write_state(state_file, {"https://feed.a/": {"last_id": "old", "updated_at": "x"}})
-    cfg = _make_config(state_file, max_items_per_message=1)
+    cfg = make_config(state_file, max_items_per_message=1)
     parsed = FakeParsed([_entry("new3"), _entry("new2"), _entry("new1"), _entry("old")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     run1: list[dict] = []
 
@@ -99,14 +63,14 @@ def test_later_chunk_failure_does_not_resend_delivered_chunks(tmp_path, monkeypa
     assert gn.run_once(cfg) == 0
 
     assert _titles(run2) == ["글 new3"]  # 이미 전달된 new1, new2는 다시 가지 않습니다.
-    assert _read_state(state_file)["feeds"]["https://feed.a/"]["last_id"] == "new3"
+    assert read_state(state_file)["feeds"]["https://feed.a/"]["last_id"] == "new3"
 
 
 def test_delivered_chunk_is_in_history_even_when_run_fails(tmp_path, monkeypatch):
     state_file = tmp_path / "state.json"
     _write_state(state_file, {"https://feed.a/": {"last_id": "old", "updated_at": "x"}})
-    cfg = _make_config(state_file, max_items_per_message=1)
-    _install_feeds(
+    cfg = make_config(state_file, max_items_per_message=1)
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": FakeParsed([_entry("new2"), _entry("new1"), _entry("old")])},
     )
@@ -120,7 +84,7 @@ def test_delivered_chunk_is_in_history_even_when_run_fails(tmp_path, monkeypatch
     monkeypatch.setattr(gn, "send_to_slack", flaky_slack)
     assert gn.run_once(cfg) == 3
 
-    history = _read_state(state_file)["sent_articles"]
+    history = read_state(state_file)["sent_articles"]
     assert "new1" in history and "https://x/new1" in history
     assert "new2" not in history
 
@@ -138,8 +102,8 @@ def test_state_saved_after_each_feed_even_if_run_aborts(tmp_path, monkeypatch):
             "https://feed.b/": {"last_id": "old", "updated_at": "x"},
         },
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/", "https://feed.b/"])
-    _install_feeds(
+    cfg = make_config(state_file, feed_urls=["https://feed.a/", "https://feed.b/"])
+    install_feeds(
         monkeypatch,
         {
             "https://feed.a/": FakeParsed([_entry("new1"), _entry("old")]),
@@ -153,7 +117,7 @@ def test_state_saved_after_each_feed_even_if_run_aborts(tmp_path, monkeypatch):
         gn.run_once(cfg)
 
     assert len(sent) == 1
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "new1"
     assert "new1" in state["sent_articles"]
 
@@ -168,8 +132,8 @@ def test_fetch_failure_on_one_feed_keeps_other_feeds_progress(tmp_path, monkeypa
             "https://feed.b/": {"last_id": "old", "updated_at": "x"},
         },
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/", "https://feed.b/"])
-    _install_feeds(
+    cfg = make_config(state_file, feed_urls=["https://feed.a/", "https://feed.b/"])
+    install_feeds(
         monkeypatch,
         {
             "https://feed.a/": FakeParsed([_entry("new1"), _entry("old")]),
@@ -179,7 +143,7 @@ def test_fetch_failure_on_one_feed_keeps_other_feeds_progress(tmp_path, monkeypa
     monkeypatch.setattr(gn, "send_to_slack", lambda w, p, *, dry_run: None)
 
     assert gn.run_once(cfg) == 2
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "new1"
     assert state["feeds"]["https://feed.b/"]["last_id"] == "old"
 
@@ -200,8 +164,8 @@ def test_fetch_failure_on_one_feed_keeps_other_feeds_progress(tmp_path, monkeypa
 def test_corrupt_state_stops_without_sending_or_overwriting(tmp_path, monkeypatch, content):
     state_file = tmp_path / "state.json"
     state_file.write_text(content, encoding="utf-8")
-    cfg = _make_config(state_file, initial_notify_count=1)
-    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("new1")])})
+    cfg = make_config(state_file, initial_notify_count=1)
+    install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("new1")])})
     sent: list[dict] = []
     monkeypatch.setattr(gn, "send_to_slack", lambda w, p, *, dry_run: sent.append(p))
 
@@ -212,12 +176,12 @@ def test_corrupt_state_stops_without_sending_or_overwriting(tmp_path, monkeypatc
 
 def test_missing_state_file_is_still_a_normal_first_run(tmp_path, monkeypatch):
     state_file = tmp_path / "state.json"
-    cfg = _make_config(state_file)
-    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("new1")])})
+    cfg = make_config(state_file)
+    install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("new1")])})
     monkeypatch.setattr(gn, "send_to_slack", lambda w, p, *, dry_run: None)
 
     assert gn.run_once(cfg) == 0
-    assert _read_state(state_file)["feeds"]["https://feed.a/"]["last_id"] == "new1"
+    assert read_state(state_file)["feeds"]["https://feed.a/"]["last_id"] == "new1"
 
 
 def test_load_state_strict_raises_on_invalid_json(tmp_path):
@@ -248,7 +212,7 @@ def test_non_dict_sent_articles_is_ignored(tmp_path, monkeypatch):
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file)
-    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("new1")])})
+    cfg = make_config(state_file)
+    install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("new1")])})
     assert gn.run_once(cfg) == 0
-    assert _read_state(state_file)["sent_articles"] == {}
+    assert read_state(state_file)["sent_articles"] == {}
