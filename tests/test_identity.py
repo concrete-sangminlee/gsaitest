@@ -11,6 +11,8 @@ import json
 from email.utils import parsedate
 from pathlib import Path
 
+from helpers import FakeParsed, make_config
+
 import gsai_notifier as gn
 
 SITE = "https://gsai.snu.ac.kr"
@@ -20,25 +22,8 @@ def _post(num: int, guid: str, title: str | None = None) -> dict:
     return {"id": f"{SITE}/{guid}/", "link": f"{SITE}/{num}/", "title": title or f"글 {num}"}
 
 
-class _Parsed:
-    def __init__(self, entries):
-        self.feed = {"title": "협동과정 인공지능 전공", "link": f"{SITE}/"}
-        self.entries = entries
-
-
 def _cfg(state_file: Path) -> gn.Config:
-    return gn.Config(
-        slack_webhook_url="https://hooks.slack.com/x",
-        feed_urls=["https://feed.a/"],
-        state_file=state_file,
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
-        dry_run=True,
-        notion_token=None,
-        notion_page_id=None,
-    )
+    return make_config(state_file)
 
 
 def _run(monkeypatch, state_file: Path, entries) -> list[str]:
@@ -50,7 +35,7 @@ def _run(monkeypatch, state_file: Path, entries) -> list[str]:
             if b["type"] == "section":
                 sent.append(b["text"]["text"].split("*")[1])
 
-    monkeypatch.setattr(gn, "fetch_feed", lambda url, *, verify_ssl: _Parsed(entries))
+    monkeypatch.setattr(gn, "fetch_feed", lambda url, *, verify_ssl: FakeParsed(entries))
     monkeypatch.setattr(gn, "send_to_slack", fake_slack)
     monkeypatch.setattr(gn, "send_to_notion", lambda **k: None)
     assert gn.run_once(_cfg(state_file)) == 0

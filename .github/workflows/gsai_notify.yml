@@ -2,8 +2,8 @@ name: GSAI RSS → Slack Notify
 
 on:
   schedule:
-    # GitHub의 예약 실행은 보장되지 않습니다. 이 저장소에서 실측하면 예약 빈도와 무관하게
-    # 5~19시간 간격(하루 2~3회)으로만 돌았습니다. 그래서 이 예약은 '안전망'이고, 제때
+    # GitHub의 예약 실행은 보장되지 않습니다. 매시간으로 예약해도 이 저장소에서는 실제로
+    # 3~26시간 간격으로 들쭉날쭉하게 돕니다(2026-12 실측). 그래서 이 예약은 '안전망'이고, 제때
     # 알림을 받으려면 외부 스케줄러가 아래 workflow_dispatch(trigger: external)를 부르게
     # 하세요(README의 "외부 스케줄러로 정시 실행" 참고). 정각은 가장 붐벼서 피합니다.
     - cron: "23 * * * *"
@@ -52,7 +52,17 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_PAGE_ID: ${{ secrets.NOTION_PAGE_ID }}
-          FEED_URLS: "https://gsai.snu.ac.kr/feed/,https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/,https://gsai.snu.ac.kr/category/board_3_gn_44wycjtw_20201202131822/feed/,https://gsai.snu.ac.kr/category/board-89-GN-yt0a40XN-20220217142409/feed/,https://gsai.snu.ac.kr/category/board-89-GN-4q7I1Z6R-20220215145657/feed/,https://gsai.snu.ac.kr/category/board-89-GN-lB30HU92-20260227201516/feed/,https://gsai.snu.ac.kr/category/board-89-GN-XLpzHDEo-20220216190236/feed/,https://gsai.snu.ac.kr/category/board-3-SM-C3hoa745-20210308115330/feed/"
+          # 순서대로 전체 피드, 입학/졸업, 수학/성적, 장학/국제, 연구/대학생활,
+          # 채용/행사/세미나, 대학원 소식, 세미나 게시판 (한 줄에 하나, 쉼표로 구분)
+          FEED_URLS: >-
+            https://gsai.snu.ac.kr/feed/,
+            https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/,
+            https://gsai.snu.ac.kr/category/board_3_gn_44wycjtw_20201202131822/feed/,
+            https://gsai.snu.ac.kr/category/board-89-GN-yt0a40XN-20220217142409/feed/,
+            https://gsai.snu.ac.kr/category/board-89-GN-4q7I1Z6R-20220215145657/feed/,
+            https://gsai.snu.ac.kr/category/board-89-GN-lB30HU92-20260227201516/feed/,
+            https://gsai.snu.ac.kr/category/board-89-GN-XLpzHDEo-20220216190236/feed/,
+            https://gsai.snu.ac.kr/category/board-3-SM-C3hoa745-20210308115330/feed/
           STATE_FILE: "state.json"
           # 사람이 누른 수동 실행에서만, 기준점이 없는(처음 보는) 피드의 최신 1건을 시험 전송합니다.
           # 예약 실행과 외부 스케줄러 실행은 처음 보는 피드에 알림을 보내지 않습니다(스팸 방지).
@@ -99,5 +109,3 @@ jobs:
           done
           echo "::error::state.json push 실패 — 다음 실행에서 알림이 재전송될 수 있습니다"
           exit 1
-
-

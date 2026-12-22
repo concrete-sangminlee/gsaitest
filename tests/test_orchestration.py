@@ -8,22 +8,11 @@ _dispatch_items/_process_feed/run_once 자체는 실제 로직을 그대로 실�
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
+from helpers import FakeParsed, install_feeds, make_config, read_state
 
 import gsai_notifier as gn
-
-
-class FakeParsed:
-    """feedparser.parse 결과를 흉내내는 가벼운 객체.
-
-    .feed 는 title/link 를 .get 으로 제공하는 dict, .entries 는 dict 항목 리스트.
-    """
-
-    def __init__(self, entries, *, title="테스트 피드", link="https://example.com"):
-        self.feed = {"title": title, "link": link}
-        self.entries = entries
 
 
 def _entry(uid: str, *, title: str | None = None, link: str | None = None) -> dict:
@@ -32,24 +21,6 @@ def _entry(uid: str, *, title: str | None = None, link: str | None = None) -> di
     if link is not None:
         e["link"] = link
     return e
-
-
-def _make_config(state_file: Path, **overrides) -> gn.Config:
-    """테스트용 Config. dry_run 기본 True 로 Slack IO 를 우회합니다."""
-    params = dict(
-        slack_webhook_url="https://hooks.slack.com/x",
-        feed_urls=["https://feed.a/"],
-        state_file=state_file,
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
-        dry_run=True,
-        notion_token=None,
-        notion_page_id=None,
-    )
-    params.update(overrides)
-    return gn.Config(**params)
 
 
 @pytest.fixture
@@ -79,29 +50,13 @@ def recorder(monkeypatch):
     return {"slack": slack_calls, "notion": notion_calls}
 
 
-def _install_feeds(monkeypatch, mapping: dict):
-    """feed_url -> FakeParsed 또는 Exception 을 반환하는 fetch_feed 를 설치합니다."""
-
-    def fake_fetch(url, *, verify_ssl):
-        result = mapping[url]
-        if isinstance(result, Exception):
-            raise result
-        return result
-
-    monkeypatch.setattr(gn, "fetch_feed", fake_fetch)
-
-
-def _read_state(state_file: Path) -> dict:
-    return json.loads(state_file.read_text(encoding="utf-8"))
-
-
 # --- run_once 종료 코드 집계 ---
 
 
 def test_fetch_failure_yields_exit_2(tmp_path, monkeypatch, recorder):
     state_file = tmp_path / "state.json"
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"])
-    _install_feeds(monkeypatch, {"https://feed.a/": RuntimeError("boom")})
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"])
+    install_feeds(monkeypatch, {"https://feed.a/": RuntimeError("boom")})
 
     assert gn.run_once(cfg) == 2
     # 가져오기 실패해도 상태 파일은 저장됩니다.
@@ -118,9 +73,9 @@ def test_slack_failure_on_new_entries_yields_exit_3(tmp_path, monkeypatch, recor
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"])
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"])
     parsed = FakeParsed([_entry("new1"), _entry("old")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     def boom_slack(*_a, **_k):
         raise RuntimeError("slack down")
@@ -129,7 +84,7 @@ def test_slack_failure_on_new_entries_yields_exit_3(tmp_path, monkeypatch, recor
 
     assert gn.run_once(cfg) == 3
     # Slack 실패 시 상태(last_id)는 전진하지 않습니다.
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "old"
 
 
@@ -145,9 +100,9 @@ def test_last_non_zero_wins_aggregation(tmp_path, monkeypatch, recorder):
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/", "https://feed.b/"])
+    cfg = make_config(state_file, feed_urls=["https://feed.a/", "https://feed.b/"])
     parsed_b = FakeParsed([_entry("b_new"), _entry("b_old")])
-    _install_feeds(
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": RuntimeError("boom"), "https://feed.b/": parsed_b},
     )
@@ -172,9 +127,9 @@ def test_last_non_zero_wins_reverse_order(tmp_path, monkeypatch, recorder):
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.b/", "https://feed.a/"])
+    cfg = make_config(state_file, feed_urls=["https://feed.b/", "https://feed.a/"])
     parsed_b = FakeParsed([_entry("b_new"), _entry("b_old")])
-    _install_feeds(
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": RuntimeError("boom"), "https://feed.b/": parsed_b},
     )
@@ -190,10 +145,10 @@ def test_last_non_zero_wins_reverse_order(tmp_path, monkeypatch, recorder):
 
 def test_success_after_failure_keeps_failure_code(tmp_path, monkeypatch, recorder):
     state_file = tmp_path / "state.json"
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/", "https://feed.b/"])
+    cfg = make_config(state_file, feed_urls=["https://feed.a/", "https://feed.b/"])
     # feed.a fetch 실패(2), feed.b 는 첫 실행(성공, 0).
     parsed_b = FakeParsed([_entry("b1")])
-    _install_feeds(
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": RuntimeError("boom"), "https://feed.b/": parsed_b},
     )
@@ -207,28 +162,28 @@ def test_success_after_failure_keeps_failure_code(tmp_path, monkeypatch, recorde
 
 def test_first_run_no_notify_sets_bookmark_without_slack(tmp_path, monkeypatch, recorder):
     state_file = tmp_path / "state.json"
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"], initial_notify_count=0)
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"], initial_notify_count=0)
     parsed = FakeParsed([_entry("newest"), _entry("older")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     assert gn.run_once(cfg) == 0
     # Slack 전송이 일어나지 않아야 합니다.
     assert recorder["slack"] == []
     # last_id 는 최신 항목 uid 로 설정되어야 합니다.
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "newest"
 
 
 def test_first_run_with_notify_count_sends(tmp_path, monkeypatch, recorder):
     state_file = tmp_path / "state.json"
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"], initial_notify_count=2)
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"], initial_notify_count=2)
     parsed = FakeParsed([_entry("n1"), _entry("n2"), _entry("n3")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     assert gn.run_once(cfg) == 0
     # initial_notify_count 만큼(청크 1건) Slack 전송이 발생해야 합니다.
     assert len(recorder["slack"]) == 1
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "n1"
 
 
@@ -243,15 +198,15 @@ def test_new_entries_send_then_advance_last_id(tmp_path, monkeypatch, recorder):
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"])
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"])
     parsed = FakeParsed([_entry("new2"), _entry("new1"), _entry("old")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     assert gn.run_once(cfg) == 0
     # 새 글 2건이 한 청크로 전송됩니다.
     assert len(recorder["slack"]) == 1
     # 성공 후 last_id 가 최신으로 전진합니다.
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "new2"
 
 
@@ -263,13 +218,13 @@ def test_no_new_entries_advances_bookmark_without_send(tmp_path, monkeypatch, re
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"])
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"])
     parsed = FakeParsed([_entry("top"), _entry("below")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     assert gn.run_once(cfg) == 0
     assert recorder["slack"] == []
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "top"
 
 
@@ -284,14 +239,14 @@ def test_notion_failure_does_not_fail_run_or_block_advance(tmp_path, monkeypatch
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(
+    cfg = make_config(
         state_file,
         feed_urls=["https://feed.a/"],
         notion_token="tok",
         notion_page_id="pid",
     )
     parsed = FakeParsed([_entry("new1"), _entry("old")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     # send_to_slack 은 정상, send_to_notion 만 예외를 던지도록 교체합니다.
     slack_calls: list = []
@@ -309,7 +264,7 @@ def test_notion_failure_does_not_fail_run_or_block_advance(tmp_path, monkeypatch
     assert gn.run_once(cfg) == 0
     assert len(slack_calls) == 1
     # 상태 전진도 막지 않습니다.
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "new1"
 
 
@@ -319,9 +274,9 @@ def test_notion_failure_does_not_fail_run_or_block_advance(tmp_path, monkeypatch
 def test_slack_failure_on_first_run_yields_exit_3(tmp_path, monkeypatch, recorder):
     state_file = tmp_path / "state.json"
     # last_id 가 없는(첫 실행) 상태 + initial_notify_count>0 로 dispatch 를 태웁니다.
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"], initial_notify_count=2)
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"], initial_notify_count=2)
     parsed = FakeParsed([_entry("n1"), _entry("n2"), _entry("n3")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     def boom_slack(*_a, **_k):
         raise RuntimeError("slack down")
@@ -331,7 +286,7 @@ def test_slack_failure_on_first_run_yields_exit_3(tmp_path, monkeypatch, recorde
     assert gn.run_once(cfg) == 3
     # Slack 실패에도 state.json 은 저장됩니다.
     assert state_file.exists()
-    state = _read_state(state_file)
+    state = read_state(state_file)
     # 첫 실행 기준점(last_id)이 전진하지 않아야 합니다(피드가 기록되지 않음).
     assert "https://feed.a/" not in state["feeds"]
 
@@ -345,9 +300,9 @@ def test_slack_failure_on_state_miss_send_yields_exit_3(tmp_path, monkeypatch, r
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"], on_state_miss="send")
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"], on_state_miss="send")
     parsed = FakeParsed([_entry("a2"), _entry("a1")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     def boom_slack(*_a, **_k):
         raise RuntimeError("slack down")
@@ -356,7 +311,7 @@ def test_slack_failure_on_state_miss_send_yields_exit_3(tmp_path, monkeypatch, r
 
     assert gn.run_once(cfg) == 3
     assert state_file.exists()
-    state = _read_state(state_file)
+    state = read_state(state_file)
     # 상태 불일치 재설정 전에 실패하므로 last_id 는 전진하지 않고 그대로 유지됩니다.
     assert state["feeds"]["https://feed.a/"]["last_id"] == "missing"
 
@@ -372,9 +327,9 @@ def test_run_summary_log_counts_items_sent(tmp_path, monkeypatch, recorder, capl
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"])
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"])
     parsed = FakeParsed([_entry("new2"), _entry("new1"), _entry("old")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     with caplog.at_level("INFO", logger="gsai_notifier"):
         assert gn.run_once(cfg) == 0
@@ -399,10 +354,10 @@ def test_partial_multichunk_slack_failure_records_delivered_items(tmp_path, monk
         encoding="utf-8",
     )
     # max_items_per_message=1 이므로 새 글 N개 => N개 청크.
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"], max_items_per_message=1)
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"], max_items_per_message=1)
     # 새 글 3개(new1..new3) + 기준점 old. 오래된 순으로 전송되므로 청크 순서는 new1, new2, new3.
     parsed = FakeParsed([_entry("new3"), _entry("new2"), _entry("new1"), _entry("old")])
-    _install_feeds(monkeypatch, {"https://feed.a/": parsed})
+    install_feeds(monkeypatch, {"https://feed.a/": parsed})
 
     # 앞 2개 청크(K=2)는 성공, 3번째 호출에서 실패시킵니다.
     calls = {"n": 0}
@@ -429,15 +384,15 @@ def test_partial_multichunk_slack_failure_records_delivered_items(tmp_path, monk
     assert calls["n"] == 3
 
     # Slack 실패이므로 기준점(last_id)은 전진하지 않고 그대로 유지됩니다.
-    state = _read_state(state_file)
+    state = read_state(state_file)
     assert state["feeds"]["https://feed.a/"]["last_id"] == "old"
     assert state_file.exists()
 
 
 def test_run_summary_log_counts_fetch_failure(tmp_path, monkeypatch, recorder, caplog):
     state_file = tmp_path / "state.json"
-    cfg = _make_config(state_file, feed_urls=["https://feed.a/"])
-    _install_feeds(monkeypatch, {"https://feed.a/": RuntimeError("boom")})
+    cfg = make_config(state_file, feed_urls=["https://feed.a/"])
+    install_feeds(monkeypatch, {"https://feed.a/": RuntimeError("boom")})
 
     with caplog.at_level("INFO", logger="gsai_notifier"):
         assert gn.run_once(cfg) == 2

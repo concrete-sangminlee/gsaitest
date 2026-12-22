@@ -11,6 +11,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from helpers import FakeParsed, make_config
 
 import gsai_notifier as gn
 
@@ -29,12 +30,6 @@ def _post(n: int) -> dict:
     }
 
 
-class _Parsed:
-    def __init__(self, entries):
-        self.feed = {"title": "협동과정 인공지능 전공", "link": "https://gsai.snu.ac.kr/"}
-        self.entries = entries
-
-
 def _site(newest: int, oldest: int = 1, per_page: int = 10) -> dict:
     """글 newest..oldest 를 최신순으로 페이지(10개씩)에 나눠 담은 가짜 사이트."""
     posts = [_post(n) for n in range(newest, oldest - 1, -1)]
@@ -42,7 +37,7 @@ def _site(newest: int, oldest: int = 1, per_page: int = 10) -> dict:
     for i in range(0, len(posts), per_page):
         page = i // per_page + 1
         url = FEED if page == 1 else gn._paged_url(FEED, page)
-        pages[url] = _Parsed(posts[i : i + per_page])
+        pages[url] = FakeParsed(posts[i : i + per_page])
     return pages
 
 
@@ -77,18 +72,7 @@ def harness(tmp_path, monkeypatch):
         if last_published is not None:
             record["last_published"] = (T0 + timedelta(hours=last_published)).isoformat()
         state_file.write_text(json.dumps({"version": 1, "feeds": {FEED: record}}), encoding="utf-8")
-        cfg = gn.Config(
-            slack_webhook_url="x",
-            feed_urls=[FEED],
-            state_file=state_file,
-            initial_notify_count=0,
-            max_items_per_message=max_items,
-            on_state_miss="skip",
-            verify_ssl=True,
-            dry_run=True,
-            notion_token=None,
-            notion_page_id=None,
-        )
+        cfg = make_config(state_file, feed_urls=[FEED], max_items_per_message=max_items)
         return gn.run_once(cfg)
 
     def state() -> dict:
@@ -207,17 +191,6 @@ def test_state_miss_send_mode_sends_only_first_page(harness, monkeypatch, tmp_pa
         _json.dumps({"version": 1, "feeds": {FEED: {"last_id": "https://gsai.snu.ac.kr/999/"}}}),
         encoding="utf-8",
     )
-    cfg = gn.Config(
-        slack_webhook_url="x",
-        feed_urls=[FEED],
-        state_file=state_file,
-        initial_notify_count=0,
-        max_items_per_message=50,
-        on_state_miss="send",
-        verify_ssl=True,
-        dry_run=True,
-        notion_token=None,
-        notion_page_id=None,
-    )
+    cfg = make_config(state_file, feed_urls=[FEED], max_items_per_message=50, on_state_miss="send")
     assert gn.run_once(cfg) == 0
     assert len(sent) == 10  # 이전 코드는 40건

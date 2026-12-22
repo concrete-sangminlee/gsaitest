@@ -3,7 +3,7 @@
 [![CI](https://github.com/concrete-sangminlee/gsaitest/actions/workflows/ci.yml/badge.svg)](https://github.com/concrete-sangminlee/gsaitest/actions/workflows/ci.yml)
 [![GSAI Notifier](https://github.com/concrete-sangminlee/gsaitest/actions/workflows/gsai_notify.yml/badge.svg)](https://github.com/concrete-sangminlee/gsaitest/actions/workflows/gsai_notify.yml)
 
-서울대 GSAI(`gsai.snu.ac.kr`)의 게시판 8곳에 **새 글이 올라오면 Slack 채널로 알려 주는 봇**입니다.
+서울대 GSAI(`gsai.snu.ac.kr`)의 게시판 7곳과 전체 피드를 살펴 **새 글이 올라오면 Slack 채널로 알려 주는 봇**입니다.
 WordPress RSS 피드를 주기적으로 읽고, 이미 보낸 글은 `state.json`에 기록해 **한 번만** 보냅니다.
 Notion 페이지에도 함께 남길 수 있습니다(선택). GitHub Actions에서 서버 없이 돌아갑니다.
 
@@ -108,7 +108,7 @@ python gsai_notifier.py                                        # 실제 전송
  예약(매시간) / 외부 스케줄러 / 수동
                │
                ▼
- ┌──────────────────────────┐  (1) 게시판 피드 8개 조회   ┌────────────────┐
+ ┌──────────────────────────┐  (1) 피드 8개 조회          ┌────────────────┐
  │ gsai_notifier.py         │ ──────────────────────────► │ gsai.snu.ac.kr │
  │ (GitHub Actions)         │                             └────────────────┘
  │                          │  (2) state.json과 비교해 새 글만 골라

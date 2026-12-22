@@ -6,6 +6,7 @@ import logging
 import types
 
 import pytest
+from helpers import make_config
 
 import gsai_notifier as gn
 
@@ -156,14 +157,9 @@ def test_slack_failure_log_line_does_not_contain_webhook(tmp_path, monkeypatch, 
         entries=[{"id": "new", "link": "https://x/new", "title": "n"}, {"id": "old"}],
     )
     monkeypatch.setattr(gn, "fetch_feed", lambda url, *, verify_ssl: parsed)
-    cfg = gn.Config(
+    cfg = make_config(
+        state_file,
         slack_webhook_url=SECRET_HOOK,
-        feed_urls=["https://feed.a/"],
-        state_file=state_file,
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
         dry_run=False,
         notion_token="secret_notion_token_value",
         notion_page_id="0123456789abcdef0123456789abcdef",
@@ -181,15 +177,9 @@ def test_slack_failure_log_line_does_not_contain_webhook(tmp_path, monkeypatch, 
 def test_notion_log_line_has_no_token_prefix(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(gn, "send_to_slack", lambda *a, **k: None)
     monkeypatch.setattr(gn, "send_to_notion", lambda **k: None)
-    cfg = gn.Config(
-        slack_webhook_url="x",
+    cfg = make_config(
+        tmp_path / "s.json",
         feed_urls=[],
-        state_file=tmp_path / "s.json",
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
-        dry_run=True,
         notion_token="ntn_SUPERSECRET",
         notion_page_id="https://www.notion.so/My-Page-0123456789abcdef0123456789abcdef",
     )
@@ -244,18 +234,7 @@ def test_empty_feed_without_waf_marker_reports_no_entries(fake_requests, sleeps,
 
 
 def _dispatch_cfg(tmp_path):
-    return gn.Config(
-        slack_webhook_url="https://hooks.slack.com/x",
-        feed_urls=[],
-        state_file=tmp_path / "s.json",
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
-        dry_run=False,
-        notion_token=None,
-        notion_page_id=None,
-    )
+    return make_config(tmp_path / "s.json", feed_urls=[], dry_run=False)
 
 
 def test_rejected_blocks_fall_back_to_plain_text(tmp_path, monkeypatch, capsys):

@@ -13,16 +13,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from helpers import FakeParsed, install_feeds, make_config, read_state
 
 import gsai_notifier as gn
 
 NOW = datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
-
-
-class FakeParsed:
-    def __init__(self, entries, *, title="테스트 피드", link="https://example.com"):
-        self.feed = {"title": title, "link": link}
-        self.entries = entries
 
 
 def _entry(uid: str, published: datetime | None = None) -> dict:
@@ -30,23 +25,6 @@ def _entry(uid: str, published: datetime | None = None) -> dict:
     if published is not None:
         e["published_parsed"] = published.timetuple()[:6]
     return e
-
-
-def _make_config(state_file: Path, **overrides) -> gn.Config:
-    params = dict(
-        slack_webhook_url="https://hooks.slack.com/x",
-        feed_urls=["https://feed.a/"],
-        state_file=state_file,
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
-        dry_run=True,
-        notion_token=None,
-        notion_page_id=None,
-    )
-    params.update(overrides)
-    return gn.Config(**params)
 
 
 @pytest.fixture
@@ -61,25 +39,11 @@ def recorder(monkeypatch):
     return {"slack": slack_calls}
 
 
-def _install_feeds(monkeypatch, mapping: dict):
-    def fake_fetch(url, *, verify_ssl):
-        result = mapping[url]
-        if isinstance(result, Exception):
-            raise result
-        return result
-
-    monkeypatch.setattr(gn, "fetch_feed", fake_fetch)
-
-
 def _write_state(state_file: Path, feed_state: dict) -> None:
     state_file.write_text(
         json.dumps({"version": 1, "feeds": {"https://feed.a/": feed_state}}),
         encoding="utf-8",
     )
-
-
-def _read_state(state_file: Path) -> dict:
-    return json.loads(state_file.read_text(encoding="utf-8"))
 
 
 # --- 불필요한 쓰기 억제 ---
@@ -92,15 +56,15 @@ def test_no_new_entries_leaves_state_byte_identical(tmp_path, monkeypatch, recor
         state_file,
         {"last_id": "top", "last_published": NOW.isoformat(), "updated_at": "2020-01-01T00:00:00"},
     )
-    cfg = _make_config(state_file)
-    _install_feeds(
+    cfg = make_config(state_file)
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": FakeParsed([_entry("top", NOW), _entry("below", NOW - timedelta(1))])},
     )
 
-    before = _read_state(state_file)
+    before = read_state(state_file)
     assert gn.run_once(cfg) == 0
-    after = _read_state(state_file)
+    after = read_state(state_file)
 
     assert recorder["slack"] == []
     # updated_at 이 그대로여야 합니다(= 커밋이 생기지 않습니다).
@@ -113,13 +77,13 @@ def test_repeated_runs_do_not_churn_state(tmp_path, monkeypatch, recorder):
     _write_state(
         state_file, {"last_id": "top", "last_published": NOW.isoformat(), "updated_at": "x"}
     )
-    cfg = _make_config(state_file)
-    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
+    cfg = make_config(state_file)
+    install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
 
     snapshots = []
     for _ in range(3):
         assert gn.run_once(cfg) == 0
-        snapshots.append(_read_state(state_file)["feeds"]["https://feed.a/"])
+        snapshots.append(read_state(state_file)["feeds"]["https://feed.a/"])
 
     assert snapshots[0] == snapshots[1] == snapshots[2]
 
@@ -128,15 +92,15 @@ def test_first_run_backfills_last_published_once(tmp_path, monkeypatch, recorder
     """과거 상태 파일(last_published 없음)에는 한 번 기록하고, 그 뒤로는 멈춥니다."""
     state_file = tmp_path / "state.json"
     _write_state(state_file, {"last_id": "top", "updated_at": "x"})  # 과거 포맷
-    cfg = _make_config(state_file)
-    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
+    cfg = make_config(state_file)
+    install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
 
     assert gn.run_once(cfg) == 0
-    first = _read_state(state_file)["feeds"]["https://feed.a/"]
+    first = read_state(state_file)["feeds"]["https://feed.a/"]
     assert first["last_published"] == NOW.isoformat()  # 백필됨
 
     assert gn.run_once(cfg) == 0
-    second = _read_state(state_file)["feeds"]["https://feed.a/"]
+    second = read_state(state_file)["feeds"]["https://feed.a/"]
     assert second == first  # 두 번째 실행은 쓰지 않습니다.
     assert recorder["slack"] == []
 
@@ -148,15 +112,15 @@ def test_new_entries_still_advance_state(tmp_path, monkeypatch, recorder):
         state_file,
         {"last_id": "old", "last_published": (NOW - timedelta(days=2)).isoformat()},
     )
-    cfg = _make_config(state_file)
-    _install_feeds(
+    cfg = make_config(state_file)
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": FakeParsed([_entry("new", NOW), _entry("old", NOW - timedelta(2))])},
     )
 
     assert gn.run_once(cfg) == 0
     assert len(recorder["slack"]) == 1
-    rec = _read_state(state_file)["feeds"]["https://feed.a/"]
+    rec = read_state(state_file)["feeds"]["https://feed.a/"]
     assert rec["last_id"] == "new"
     assert rec["last_published"] == NOW.isoformat()
 
@@ -178,8 +142,8 @@ def test_deleted_bookmark_recovers_and_sends_new_posts(tmp_path, monkeypatch, re
             "last_published": (NOW - timedelta(days=2)).isoformat(),
         },
     )
-    cfg = _make_config(state_file)
-    _install_feeds(
+    cfg = make_config(state_file)
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": FakeParsed([_entry("n2", NOW), _entry("n1", NOW - timedelta(days=1))])},
     )
@@ -189,7 +153,7 @@ def test_deleted_bookmark_recovers_and_sends_new_posts(tmp_path, monkeypatch, re
     assert len(recorder["slack"]) == 1
     sent = json.dumps(recorder["slack"][0]["payload"], ensure_ascii=False)
     assert "글 n1" in sent and "글 n2" in sent
-    rec = _read_state(state_file)["feeds"]["https://feed.a/"]
+    rec = read_state(state_file)["feeds"]["https://feed.a/"]
     assert rec["last_id"] == "n2"
 
 
@@ -215,8 +179,8 @@ def test_recovery_does_not_resend_already_sent_posts(tmp_path, monkeypatch, reco
         ),
         encoding="utf-8",
     )
-    cfg = _make_config(state_file)
-    _install_feeds(
+    cfg = make_config(state_file)
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": FakeParsed([_entry("n2", NOW), _entry("n1", NOW - timedelta(days=1))])},
     )
@@ -232,15 +196,15 @@ def test_without_last_published_state_miss_still_skips(tmp_path, monkeypatch, re
     """last_published 가 없으면 기존 ON_STATE_MISS=skip 동작을 유지합니다."""
     state_file = tmp_path / "state.json"
     _write_state(state_file, {"last_id": "deleted-post", "updated_at": "x"})
-    cfg = _make_config(state_file)
-    _install_feeds(
+    cfg = make_config(state_file)
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": FakeParsed([_entry("n2", NOW), _entry("n1", NOW - timedelta(1))])},
     )
 
     assert gn.run_once(cfg) == 0
     assert recorder["slack"] == []  # skip 정책대로 전송하지 않습니다.
-    assert _read_state(state_file)["feeds"]["https://feed.a/"]["last_id"] == "n2"
+    assert read_state(state_file)["feeds"]["https://feed.a/"]["last_id"] == "n2"
 
 
 def test_recovery_counted_in_run_summary(tmp_path, monkeypatch, recorder, caplog):
@@ -249,8 +213,8 @@ def test_recovery_counted_in_run_summary(tmp_path, monkeypatch, recorder, caplog
         state_file,
         {"last_id": "deleted", "last_published": (NOW - timedelta(days=2)).isoformat()},
     )
-    cfg = _make_config(state_file)
-    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("n1", NOW)])})
+    cfg = make_config(state_file)
+    install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("n1", NOW)])})
 
     with caplog.at_level("INFO", logger="gsai_notifier"):
         assert gn.run_once(cfg) == 0
@@ -265,8 +229,8 @@ def test_no_recovery_count_on_normal_run(tmp_path, monkeypatch, recorder, caplog
         state_file,
         {"last_id": "old", "last_published": (NOW - timedelta(days=2)).isoformat()},
     )
-    cfg = _make_config(state_file)
-    _install_feeds(
+    cfg = make_config(state_file)
+    install_feeds(
         monkeypatch,
         {"https://feed.a/": FakeParsed([_entry("new", NOW), _entry("old", NOW - timedelta(2))])},
     )
@@ -311,16 +275,16 @@ def test_pruning_alone_does_not_rewrite_state(tmp_path, monkeypatch, recorder):
     state_file = tmp_path / "state.json"
     _state_with_history(state_file, {"old": _old_ts(), "recent": _recent_ts()})
     before = state_file.read_bytes()
-    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
+    install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
 
-    assert gn.run_once(_make_config(state_file)) == 0
+    assert gn.run_once(make_config(state_file)) == 0
     assert state_file.read_bytes() == before
 
 
 def test_pruning_is_applied_with_the_next_real_change(tmp_path, monkeypatch, recorder):
     state_file = tmp_path / "state.json"
     _state_with_history(state_file, {"old": _old_ts(), "recent": _recent_ts()})
-    _install_feeds(
+    install_feeds(
         monkeypatch,
         {
             "https://feed.a/": FakeParsed(
@@ -329,8 +293,8 @@ def test_pruning_is_applied_with_the_next_real_change(tmp_path, monkeypatch, rec
         },
     )
 
-    assert gn.run_once(_make_config(state_file)) == 0
-    history = _read_state(state_file)["sent_articles"]
+    assert gn.run_once(make_config(state_file)) == 0
+    history = read_state(state_file)["sent_articles"]
     assert "old" not in history  # 실제 변화와 함께 정리가 반영됩니다.
     assert "recent" in history and "new" in history
 
@@ -339,7 +303,7 @@ def test_old_history_is_still_ignored_for_dedup_while_kept_on_disk(tmp_path, mon
     """파일에 남아 있는 오래된 이력은 읽을 때 걸러지므로 동작에 영향이 없습니다."""
     state_file = tmp_path / "state.json"
     _state_with_history(state_file, {"https://x/new": _old_ts()})
-    _install_feeds(
+    install_feeds(
         monkeypatch,
         {
             "https://feed.a/": FakeParsed(
@@ -347,7 +311,7 @@ def test_old_history_is_still_ignored_for_dedup_while_kept_on_disk(tmp_path, mon
             )
         },
     )
-    assert gn.run_once(_make_config(state_file)) == 0
+    assert gn.run_once(make_config(state_file)) == 0
     assert len(recorder["slack"]) == 1
 
 
@@ -355,10 +319,10 @@ def test_missing_history_key_is_written_once(tmp_path, monkeypatch, recorder):
     """이력 키가 없던 예전 파일은 한 번 정리되어 써지고, 그 뒤로는 바뀌지 않습니다."""
     state_file = tmp_path / "state.json"
     _write_state(state_file, {"last_id": "top", "last_published": NOW.isoformat()})
-    _install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
+    install_feeds(monkeypatch, {"https://feed.a/": FakeParsed([_entry("top", NOW)])})
 
-    assert gn.run_once(_make_config(state_file)) == 0
+    assert gn.run_once(make_config(state_file)) == 0
     first = state_file.read_bytes()
-    assert _read_state(state_file)["sent_articles"] == {}
-    assert gn.run_once(_make_config(state_file)) == 0
+    assert read_state(state_file)["sent_articles"] == {}
+    assert gn.run_once(make_config(state_file)) == 0
     assert state_file.read_bytes() == first

@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from helpers import FakeParsed, make_config
 
 import gsai_notifier as gn
 
@@ -85,26 +86,8 @@ def test_load_config_invalid_quiet_hours_is_config_error(monkeypatch):
 # --- run_once ---
 
 
-class _Parsed:
-    def __init__(self, entries):
-        self.feed = {"title": "T", "link": "https://example.com"}
-        self.entries = entries
-
-
 def _cfg(state_file: Path, quiet_hours) -> gn.Config:
-    return gn.Config(
-        slack_webhook_url="https://hooks.slack.com/x",
-        feed_urls=["https://feed.a/"],
-        state_file=state_file,
-        initial_notify_count=0,
-        max_items_per_message=10,
-        on_state_miss="skip",
-        verify_ssl=True,
-        dry_run=True,
-        notion_token=None,
-        notion_page_id=None,
-        quiet_hours=quiet_hours,
-    )
+    return make_config(state_file, quiet_hours=quiet_hours)
 
 
 @pytest.fixture
@@ -119,7 +102,7 @@ def feed_with_new_post(tmp_path, monkeypatch):
 
     def fake_fetch(url, *, verify_ssl):
         fetched.append(url)
-        return _Parsed([{"id": "new", "link": "https://x/new", "title": "새 글"}, {"id": "old"}])
+        return FakeParsed([{"id": "new", "link": "https://x/new", "title": "새 글"}, {"id": "old"}])
 
     monkeypatch.setattr(gn, "fetch_feed", fake_fetch)
     monkeypatch.setattr(gn, "send_to_slack", lambda w, p, *, dry_run: sent.append(p))

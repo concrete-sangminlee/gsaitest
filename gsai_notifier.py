@@ -127,6 +127,10 @@ def _chunked(items: list[Any], size: int) -> Iterable[list[Any]]:
         yield items[i : i + size]
 
 
+# ---------------------------------------------------------------------------
+# 네트워크 재시도
+# ---------------------------------------------------------------------------
+
 # 네트워크 재시도 설정. 일시적 오류(연결/타임아웃/HTTP 5xx)만 소수 횟수로 재시도합니다.
 # 환경변수로 조정 가능: HTTP_RETRIES(기본 3, 최초 시도 후 추가 재시도 횟수),
 # HTTP_BACKOFF(기본 0.5초, backoff * 2**attempt 로 지수 증가).
@@ -266,6 +270,11 @@ def _request_with_retry(
     raise RuntimeError("재시도 로직 오류")  # pragma: no cover
 
 
+# ---------------------------------------------------------------------------
+# 설정
+# ---------------------------------------------------------------------------
+
+
 @dataclass(frozen=True)
 class Config:
     slack_webhook_url: str | None
@@ -318,7 +327,6 @@ def _in_quiet_hours(hour: int, quiet_hours: tuple[int, int] | None) -> bool:
 
 def load_config() -> Config:
     # 1) .env(옵션) 로드
-    # Cursor 환경에서는 .env 파일 생성이 제한될 수 있어 env.example을 참고해 직접 export해도 됩니다.
     if load_dotenv is not None:
         env_file = os.getenv("ENV_FILE", ".env")
         if Path(env_file).exists():
@@ -362,6 +370,11 @@ def load_config() -> Config:
         notion_page_id=notion_page_id,
         quiet_hours=quiet_hours,
     )
+
+
+# ---------------------------------------------------------------------------
+# 상태 파일(state.json)
+# ---------------------------------------------------------------------------
 
 
 class StateFileError(Exception):
@@ -445,6 +458,11 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
         json.dump(state, f, ensure_ascii=False, indent=2)
         f.write("\n")
     tmp.replace(path)
+
+
+# ---------------------------------------------------------------------------
+# 피드 조회와 글 식별·표시 정보
+# ---------------------------------------------------------------------------
 
 
 def fetch_feed(url: str, *, verify_ssl: bool) -> Any:
@@ -631,6 +649,11 @@ def _parse_iso_utc(value: str | None) -> datetime | None:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
 
 
+# ---------------------------------------------------------------------------
+# 전송 이력과 새 글 판정
+# ---------------------------------------------------------------------------
+
+
 def _prune_sent_articles(sent_articles: dict[str, str]) -> dict[str, str]:
     """오래된 전송 이력을 제거하고, 개수 상한을 넘으면 오래된 것부터 버립니다."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=_SENT_ARTICLES_MAX_AGE_DAYS)
@@ -751,6 +774,10 @@ def compute_new_entries(
 
     return [], newest_id, False
 
+
+# ---------------------------------------------------------------------------
+# Slack 메시지와 전송
+# ---------------------------------------------------------------------------
 
 # gsai.snu.ac.kr의 RSS 발행 시각(pubDate)은 한국 시각을 UTC(+0000)로 잘못 표시합니다.
 # 글 페이지의 article:published_time과 article:modified_time을 대조하면, 수정하지 않은 글
@@ -974,6 +1001,11 @@ def send_to_slack(webhook_url: str, payload: dict[str, Any], *, dry_run: bool) -
         raise RuntimeError(f"Slack HTTP {status}: {body}")
 
 
+# ---------------------------------------------------------------------------
+# Notion
+# ---------------------------------------------------------------------------
+
+
 def _normalize_notion_page_id(page_id_or_url: str) -> str:
     """
     Notion 페이지 ID를 정규화합니다.
@@ -1071,8 +1103,7 @@ def send_to_notion(
         link = entry_link(entry)
         pub = entry_pub(entry)
 
-        # 발행 시각은 KST로 표시합니다. feedparser의 published_parsed는 UTC라 그대로 쓰면
-        # 한국 시각 00~09시에 올라온 글의 날짜가 하루 앞당겨집니다(Slack은 KST로 표시).
+        # Slack 메시지와 같은 한국 시각으로 표시합니다(entry_published_kst 참고).
         published = entry_published_kst(entry)
         if published is not None:
             date_str = published.strftime("%Y-%m-%d %H:%M KST")
@@ -1177,6 +1208,11 @@ def send_to_notion(
         raise RuntimeError(f"Notion API 실패: {error_msg}") from e
 
 
+# ---------------------------------------------------------------------------
+# 전송 묶음 처리(Slack → Notion)
+# ---------------------------------------------------------------------------
+
+
 def _dispatch_items(
     cfg: Config,
     feed_title: str,
@@ -1255,6 +1291,11 @@ def _dispatch_items(
         else:
             # 미설정은 실행 시작 때 한 번만 알립니다(예전에는 메시지마다 경고 2줄씩).
             LOG.debug("Notion 미설정 — 이 청크는 Slack으로만 보냈습니다.")
+
+
+# ---------------------------------------------------------------------------
+# 실행 결과 표시(GitHub Actions 요약·오류 표시)
+# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -1337,6 +1378,11 @@ def _run_summary_markdown(
         lines.append("")
     lines.append(f"종료 코드 `{exit_code}` · 전송 이력 {history}건")
     return lines
+
+
+# ---------------------------------------------------------------------------
+# 피드별 처리와 실행
+# ---------------------------------------------------------------------------
 
 
 def _feed_state_record(newest_id: str | None, entries: list[Entry]) -> dict[str, Any]:
