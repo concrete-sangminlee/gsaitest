@@ -556,6 +556,20 @@ _SLACK_EXCERPT_CHARS = max(0, _parse_int(os.getenv("SLACK_EXCERPT_CHARS"), 120))
 _HTML_TAG = re.compile(r"<[^>]+>")
 
 
+def _html_to_text(raw: str) -> str:
+    return " ".join(html.unescape(_HTML_TAG.sub(" ", raw)).split())
+
+
+def _entry_body(entry: Entry) -> str:
+    """글 본문 HTML(content:encoded). 없으면 요약."""
+    for part in entry.get("content") or []:
+        value = part.get("value") if isinstance(part, Mapping) else None
+        if isinstance(value, str) and value.strip():
+            return value
+    raw = entry.get("summary") or entry.get("description") or ""
+    return raw if isinstance(raw, str) else ""
+
+
 def entry_excerpt(entry: Entry, limit: int) -> str:
     """본문 요약(summary) 앞부분을 평문으로(HTML 태그·엔티티·공백 정리, limit자에서 자름)."""
     if limit <= 0:
@@ -563,7 +577,7 @@ def entry_excerpt(entry: Entry, limit: int) -> str:
     raw = entry.get("summary") or entry.get("description") or ""
     if not isinstance(raw, str):
         return ""
-    text = " ".join(html.unescape(_HTML_TAG.sub(" ", raw)).split()).strip(" |")
+    text = _html_to_text(raw).strip(" |")
     # WordPress가 붙이는 "더 보기" 꼬리는 정보가 없으므로 뗍니다.
     text = re.sub(
         r"\s*(\[(?:…|&hellip;|\.\.\.)\]|The post .+ appeared first on .+)$", "", text
@@ -575,6 +589,42 @@ def entry_excerpt(entry: Entry, limit: int) -> str:
     if space >= limit * 0.6:
         cut = cut[:space]
     return cut.rstrip(" ,.·|") + "…"
+
+
+# 본문에서 "신청기한: 2026. 12. 11.(금) 18:00", "접수기간: 11. 16.(월) ~ 11. 27.(금)" 같은 부분.
+# '지원기간'·'등록기간'은 장학금 지급 기간이나 학기 기간인 경우가 많아 넣지 않습니다.
+_DATE = (
+    r"(?:20\d\d\s*[.년]\s*)?\d{1,2}\s*[.월]\s*\d{1,2}(?!\d)\s*[일.]?\s*(?:\([월화수목금토일]\))?"
+    r"(?:\s*(?:오전|오후)?\s*\d{1,2}(?::\d{2}|\s*시)|\s*자정)?"
+)
+_DEADLINE = re.compile(
+    r"((?:신청|접수|제출|모집|조사)\s?(?:기한|기간|마감)|지원\s?(?:기한|마감))(?:\s*및\s*방법)?\s*[:：]?\s*"
+    rf"((?:1차\s*[:：]\s*)?(?:[~～]\s*)?{_DATE}(?P<end>\s*[~～–-]\s*{_DATE})?)"
+)
+# 날짜 뒤에 이것이 이어지면 앞 날짜는 시작일입니다(끝나는 날을 해석하지 못한 경우).
+_RANGE_CONTINUES = re.compile(r"\s*(?:[~～–-]|부터)")
+
+
+def entry_deadline(entry: Entry) -> str:
+    """본문에 적힌 신청·접수 기한("신청기한: 2026. 12. 11.(금)"). 확실하지 않으면 빈 문자열.
+
+    시작일을 마감일처럼 보여 주면 안 보여 주는 것보다 해로우므로, 끝나는 날을 해석하지
+    못한 기간은 건너뜁니다.
+    """
+    text = _html_to_text(_entry_body(entry))
+    for m in _DEADLINE.finditer(text):
+        label, value = m.group(1), m.group(2).strip()
+        if not m.group("end") and not value.startswith(("~", "～")):
+            if label.endswith("기간") or _RANGE_CONTINUES.match(text, m.end()):
+                continue
+        return f"{label}: {value}"
+    return ""
+
+
+def _deadline_not_in(entry: Entry, excerpt: str) -> str:
+    """메시지에 따로 보여 줄 기한. 본문 앞부분에 이미 보이면 빈 문자열."""
+    deadline = entry_deadline(entry)
+    return "" if deadline.partition(": ")[2] in excerpt else deadline
 
 
 # WordPress가 모든 글에 기본으로 붙이는 카테고리. 정보가 없으므로 표시하지 않습니다.
@@ -883,7 +933,10 @@ def format_slack_payload(
         section_text = f"> *{_slack_title(title)}*"
         if meta:
             section_text += "\n> " + "  ·  ".join(meta)
-        if excerpt := entry_excerpt(e, _SLACK_EXCERPT_CHARS):
+        excerpt = entry_excerpt(e, _SLACK_EXCERPT_CHARS)
+        if deadline := _deadline_not_in(e, excerpt):
+            section_text += f"\n> ⏰ {_slack_title(deadline)}"
+        if excerpt:
             section_text += f"\n> {_slack_title(excerpt)}"
 
         section: dict[str, Any] = {
@@ -1130,6 +1183,14 @@ def send_to_notion(
                 {
                     "type": "text",
                     "text": {"content": f"\n🏷️ {', '.join(categories)}"},
+                    "annotations": {"bold": False},
+                }
+            )
+        if deadline := _deadline_not_in(entry, excerpt):
+            rich_text_parts.append(
+                {
+                    "type": "text",
+                    "text": {"content": f"\n⏰ {deadline}"},
                     "annotations": {"bold": False},
                 }
             )
