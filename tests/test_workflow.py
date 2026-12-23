@@ -99,13 +99,24 @@ def test_external_runs_do_not_send_test_items():
     assert "github.event.inputs.trigger != 'external'" in expr
 
 
-def test_schedule_runs_frequently_off_the_hour():
-    """정해진 몇 시각만 예약하면 GitHub 지연 때문에 새벽에 도착합니다(매시간, 정각 회피)."""
+def test_schedule_is_many_separate_daily_entries():
+    """하루 한 번짜리 예약 여러 줄이 하루 전체에 고르게 있어야 합니다.
+
+    한 줄짜리 반복 예약("23 * * * *")은 하루 2.5번만 돌았고,
+    따로 적은 예약은 늦더라도 하나도 빠지지 않았습니다(2026-09~12 실측).
+    """
     crons = re.findall(r'^\s+- cron:\s*"([^"]+)"', _text(), re.MULTILINE)
-    assert crons, "schedule cron이 없습니다"
-    minute, hour = crons[0].split()[:2]
-    assert hour == "*"
-    assert minute != "0"
+    assert len(crons) >= 8
+    hours = []
+    for cron in crons:
+        m = re.fullmatch(r"(\d+) (\d+) \* \* \*", cron)
+        assert m, f"하루 한 번짜리 예약이 아닙니다: {cron}"
+        assert m.group(1) != "0", f"정각은 붐빕니다: {cron}"
+        hours.append(int(m.group(2)))
+    assert len(set(hours)) == len(hours)
+    hours.sort()
+    gaps = [(b - a) % 24 for a, b in zip(hours, hours[1:] + hours[:1], strict=True)]
+    assert max(gaps) <= 3
 
 
 def test_no_unpinned_third_party_actions():
