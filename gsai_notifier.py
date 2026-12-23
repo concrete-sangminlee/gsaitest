@@ -563,7 +563,7 @@ def entry_title(entry: Entry) -> str:
 # 채용은 접수 기간처럼 판단에 필요한 정보가 본문 앞부분에 있습니다.
 _SLACK_EXCERPT_CHARS = max(0, _parse_int(os.getenv("SLACK_EXCERPT_CHARS"), 120))
 
-_HTML_TAG = re.compile(r"<[^>]+>")
+_HTML_TAG = re.compile(r"<[^<>]+>")
 
 
 _UPLOADED_IMAGE = re.compile(
@@ -631,26 +631,34 @@ def entry_excerpt(entry: Entry, limit: int) -> str:
 # 본문에서 "신청기한: 2026. 12. 11.(금) 18:00", "접수기간: 11. 16.(월) ~ 11. 27.(금)" 같은 부분.
 # '지원기간'·'등록기간'은 장학금 지급 기간이나 학기 기간인 경우가 많아 넣지 않습니다.
 _DATE = (
-    r"(?:20\d\d\s*[.년]\s*)?\d{1,2}\s*[.월]\s*\d{1,2}(?!\d)\s*[일.]?\s*(?:\([월화수목금토일]\))?"
-    r"(?:\s*(?:오전|오후)?\s*\d{1,2}(?::\d{2}|\s*시)|\s*자정)?"
+    r"(?:(?:20)?\d\d\s*[.년]\s*(?=\d{1,2}\s*[.월]\s*\d))?"
+    r"(?:1[0-2]|0?[1-9])\s*[.월]\s*(?:3[01]|[12]\d|0?[1-9])(?!\d)\s*[일.]?"
+    r"\s*(?:\([월화수목금토일](?:요일)?\))?"
+    r"(?:,?\s*(?:(?:오전|오후|낮|밤)\s*)?\d{1,2}(?::\d{2}|\s*시(?:\s*\d{1,2}\s*분)?)|\s*(?:자정|정오))?"
 )
 _DEADLINE = re.compile(
     r"((?:신청|접수|제출|모집|조사)\s?(?:기한|기간|마감)|지원\s?(?:기한|마감))(?:\s*및\s*방법)?\s*[:：]?\s*"
     rf"((?:1차\s*[:：]\s*)?(?:[~～]\s*)?{_DATE}(?P<end>\s*[~～–-]\s*{_DATE})?)"
 )
-# 날짜 뒤에 이것이 이어지면 앞 날짜는 시작일입니다(끝나는 날을 해석하지 못한 경우).
-_RANGE_CONTINUES = re.compile(r"\s*(?:[~～–-]|부터)")
+# 날짜 뒤에 이것이 이어지면 앞 날짜는 시작일이거나(끝나는 날을 해석하지 못한 경우) 날짜가 아닙니다.
+_RANGE_CONTINUES = re.compile(rf"\s*(?:[~～–-]|부터|명)|.{{0,15}}?[~～–—-]\s*{_DATE}")
+# 기한이 바뀌었다는 표시("→ 12. 18.", "연장: …"). 앞의 옛 기한을 보여 주지 않습니다.
+_DEADLINE_CHANGED = re.compile(r"(?:까지)?\s*(?:→|\(?(?:기한\s*)?(?:연장|변경))")
+_STRUCK_TEXT = re.compile(r"<(s|del|strike)\b[^<>]*>.*?</\1>", re.I | re.S)
 
 
 def entry_deadline(entry: Entry) -> str:
     """본문에 적힌 신청·접수 기한("신청기한: 2026. 12. 11.(금)"). 확실하지 않으면 빈 문자열.
 
-    시작일을 마감일처럼 보여 주면 안 보여 주는 것보다 해로우므로, 끝나는 날을 해석하지
-    못한 기간은 건너뜁니다.
+    시작일이나 옛 기한을 마감일처럼 보여 주면 안 보여 주는 것보다 해로우므로, 끝나는 날을
+    해석하지 못했거나 기한이 바뀐 것으로 보이면 표시하지 않습니다.
     """
-    text = _html_to_text(_entry_body(entry))
+    text = _html_to_text(_STRUCK_TEXT.sub(" ", _entry_body(entry)))
+    text = re.sub("[∼〜]", "~", text)
     for m in _DEADLINE.finditer(text):
         label, value = m.group(1), m.group(2).strip()
+        if _DEADLINE_CHANGED.match(text, m.end()):
+            return ""
         if not m.group("end") and not value.startswith(("~", "～")):
             if label.endswith("기간") or _RANGE_CONTINUES.match(text, m.end()):
                 continue
@@ -659,9 +667,9 @@ def entry_deadline(entry: Entry) -> str:
 
 
 def _deadline_not_in(entry: Entry, excerpt: str) -> str:
-    """메시지에 따로 보여 줄 기한. 본문 앞부분에 이미 보이면 빈 문자열."""
+    """메시지에 따로 보여 줄 기한. 본문 앞부분에 이름표까지 이미 보이면 빈 문자열."""
     deadline = entry_deadline(entry)
-    return "" if deadline.partition(": ")[2] in excerpt else deadline
+    return "" if entry_deadline({"summary": excerpt}) == deadline else deadline
 
 
 # WordPress가 모든 글에 기본으로 붙이는 카테고리. 정보가 없으므로 표시하지 않습니다.
