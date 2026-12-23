@@ -11,7 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # 실행 환경(GitHub Actions)이 넣어 주는 값이라 사용자가 설정하지 않습니다.
-_RUNTIME_ONLY = {"GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"}
+_RUNTIME_ONLY = {
+    "GITHUB_ACTIONS",
+    "GITHUB_STEP_SUMMARY",
+    "GITHUB_SERVER_URL",
+    "GITHUB_REPOSITORY",
+    "GITHUB_RUN_ID",
+}
 
 
 def _env_vars_read_by_code() -> set[str]:
