@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 # 아래 서드파티 심볼들은 선택적(지연) import입니다. 라이브러리가 설치돼 있으면
 # 실제 객체가, 없으면 None이 바인딩됩니다. 고전적인 try/except import 관용구를
@@ -488,7 +488,9 @@ def fetch_feed(url: str, *, verify_ssl: bool) -> Any:
     resp = _request_with_retry(requests.get, url, headers=headers, timeout=20, verify=verify_ssl)
     resp.raise_for_status()
 
-    parsed = feedparser.parse(resp.content)
+    # 일부 글의 본문은 src=\"…\"처럼 따옴표가 이스케이프된 채 나와 feedparser가 이미지 주소를
+    # 버립니다. 세미나 포스터를 보여 주려면 풀어 줘야 합니다.
+    parsed = feedparser.parse(re.sub(rb'(?<!\\)\\+"', b'"', resp.content))
 
     # 항목이 0개면 정상 응답이 아닐 가능성이 큽니다(차단/장애/포맷 변경).
     # 조용히 "새 글 없음"으로 넘어가면 알림이 멈춘 걸 알 수 없으므로 실패로 처리합니다.
@@ -562,6 +564,33 @@ def entry_title(entry: Entry) -> str:
 _SLACK_EXCERPT_CHARS = max(0, _parse_int(os.getenv("SLACK_EXCERPT_CHARS"), 120))
 
 _HTML_TAG = re.compile(r"<[^>]+>")
+
+
+_UPLOADED_IMAGE = re.compile(
+    r"""<img\b[^>]*?\bsrc=["']([^"'\s]*/wp-content/uploads/[^"'\s]+\.(?:jpe?g|png|gif))["']""", re.I
+)
+_SEMINAR_BOARD = "세미나 게시판"
+
+
+def entry_poster(entry: Entry) -> str:
+    """메시지에 함께 보여 줄 포스터 주소(없으면 빈 문자열).
+
+    세미나 글은 일시·장소가 본문이 아니라 포스터에만 있는 경우가 대부분입니다. 그래서 세미나
+    게시판 글과, 본문에 글자가 전혀 없는 글에만 붙입니다. 이 사이트에 올린 이미지만 씁니다.
+    """
+    body = _entry_body(entry)
+    if _SEMINAR_BOARD not in entry_categories(entry) and _html_to_text(body):
+        return ""
+    link = entry_link(entry)
+    for src in _UPLOADED_IMAGE.findall(body):
+        try:
+            url = urljoin(link, html.unescape(src))
+            parts = urlsplit(url)
+            if parts.scheme == "https" and parts.netloc == urlsplit(link).netloc:
+                return url
+        except ValueError:  # 깨진 주소(https://[…) 하나 때문에 글 전송이 막히면 안 됩니다.
+            continue
+    return ""
 
 
 def _html_to_text(raw: str) -> str:
@@ -928,6 +957,7 @@ def format_slack_payload(
         {"type": "divider"},
     ]
 
+    has_poster = False
     for e in items:
         title = entry_title(e) or "(제목 없음)"
         link = entry_link(e)
@@ -959,6 +989,17 @@ def format_slack_payload(
                 "style": "primary",
             }
         blocks.append(section)
+
+        # Slack은 메시지를 받는 동안 이미지를 내려받으므로, 느려지지 않게 메시지당 하나만 넣습니다.
+        if not has_poster and (poster := entry_poster(e)):
+            has_poster = True
+            blocks.append(
+                {
+                    "type": "image",
+                    "image_url": poster,
+                    "alt_text": _truncate(f"포스터: {title}", 500),
+                }
+            )
 
     # 하단 영역
     view_url = site_url or feed_url.split("/feed")[0] or feed_url
@@ -1015,7 +1056,24 @@ def _fallback_payload(feed_title: str, items: list[Entry]) -> dict[str, Any]:
     return {"text": "\n".join(lines), "unfurl_links": False, "unfurl_media": False}
 
 
-def send_to_slack(webhook_url: str, payload: dict[str, Any], *, dry_run: bool) -> None:
+def _without_images(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """이미지 블록을 뺀 같은 메시지. 이미지가 없었으면 None."""
+    attachments = [
+        {**a, "blocks": [b for b in a["blocks"] if b["type"] != "image"]}
+        for a in payload["attachments"]
+    ]
+    return (
+        None if attachments == payload["attachments"] else {**payload, "attachments": attachments}
+    )
+
+
+def send_to_slack(
+    webhook_url: str,
+    payload: dict[str, Any],
+    *,
+    dry_run: bool,
+    retries: int = _HTTP_RETRIES,
+) -> None:
     if dry_run:
         for att in payload.get("attachments", []):
             for block in att.get("blocks", []):
@@ -1027,6 +1085,8 @@ def send_to_slack(webhook_url: str, payload: dict[str, Any], *, dry_run: bool) -
                         print(f"  {el.get('text', '')}")
                 elif btype == "section":
                     print(f"  {html.unescape(block['text']['text'])}")
+                elif btype == "image":
+                    print(f"  🖼️ {block['image_url']}")
                 elif btype == "divider":
                     print(f"  {'─' * 40}")
                 elif btype == "actions":
@@ -1050,7 +1110,9 @@ def send_to_slack(webhook_url: str, payload: dict[str, Any], *, dry_run: bool) -
     if isinstance(request_error, type) and issubclass(request_error, BaseException):
         catchable = (*catchable, request_error)
     try:
-        resp = _request_with_retry(requests.post, webhook_url, json=payload, timeout=20)
+        resp = _request_with_retry(
+            requests.post, webhook_url, json=payload, timeout=20, retries=retries
+        )
     except catchable as e:
         raise RuntimeError(f"Slack 요청 실패: {type(e).__name__}") from None
 
@@ -1318,8 +1380,20 @@ def _dispatch_items(
             index=idx,
             total=len(chunks),
         )
+        delivered = False
+        if not cfg.dry_run and (plain := _without_images(payload)) is not None:
+            # 이미지가 든 메시지는 재시도 없이 한 번만 보냅니다. Slack이 포스터를 느리게 받아
+            # 응답이 늦으면 메시지는 이미 올라갔는데 실패로 보여, 재시도할 때마다 같은 글이 또
+            # 올라가기 때문입니다. 실패하면 이미지만 빼고 평소 방식으로 보냅니다.
+            try:
+                send_to_slack(cfg.slack_webhook_url or "", payload, dry_run=False, retries=0)
+                delivered = True
+            except Exception as e:
+                LOG.warning("포스터를 넣은 메시지를 보내지 못해 이미지 없이 다시 보냅니다: %s", e)
+                payload = plain
         try:
-            send_to_slack(cfg.slack_webhook_url or "", payload, dry_run=cfg.dry_run)
+            if not delivered:
+                send_to_slack(cfg.slack_webhook_url or "", payload, dry_run=cfg.dry_run)
         except SlackRejectedError as e:
             # Slack이 메시지를 거부하면(형식 문제 등) 같은 내용은 매 실행 다시 거부되어,
             # 그 피드의 이후 글이 영영 전달되지 않습니다. 제목·링크만 담은 최소 메시지로
