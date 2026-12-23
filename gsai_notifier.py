@@ -393,7 +393,10 @@ def load_state(path: Path, *, strict: bool = False) -> dict[str, Any]:
           "updated_at": "..."
         }
       },
-      "sent_articles": {"<uid 또는 link>": "<전송 시각 ISO>"}
+      "sent_articles": {"<uid 또는 link>": "<전송 시각 ISO>"},
+      "feed_titles": {"<feed_url>": "<게시판 이름>"},
+      # 지금 못 읽고 있는 피드만(모두 정상이면 키 자체가 없음)
+      "feed_failures": {"<feed_url>": {"since": "<첫 실패 ISO>", "alerted": false}}
     }
 
     `last_published`는 기준 글이 피드에서 사라졌을 때 발행 시각으로 새 글을
@@ -447,8 +450,13 @@ def load_state(path: Path, *, strict: bool = False) -> dict[str, Any]:
 
 
 def _state_fingerprint(state: Mapping[str, Any]) -> str:
-    """저장 여부 판단용 지문(키 순서와 무관하게 내용이 같으면 같은 값)."""
-    return json.dumps(state, sort_keys=True, ensure_ascii=False)
+    """저장 여부 판단용 지문(키 순서와 무관하게 내용이 같으면 같은 값).
+
+    게시판 이름(feed_titles)은 장애 알림 문구에만 쓰므로, 그것만 바뀌었을 때는 커밋을
+    만들지 않고 다음 실제 변화 때 함께 저장되도록 뺍니다.
+    """
+    relevant = {k: v for k, v in state.items() if k != "feed_titles"}
+    return json.dumps(relevant, sort_keys=True, ensure_ascii=False)
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
@@ -1375,6 +1383,8 @@ class _RunSummary:
     feed_sent: dict[str, int] = field(default_factory=dict)
     feed_errors: dict[str, str] = field(default_factory=dict)
     sent: list[tuple[str, str]] = field(default_factory=list)
+    # 이번 실행에서 못 읽은 피드와 원인(장애 알림용). Slack 전송 실패는 포함하지 않습니다.
+    unreadable: dict[str, str] = field(default_factory=dict)
 
 
 def _gh_annotation(level: str, message: str) -> None:
@@ -1554,6 +1564,7 @@ def _process_feed(
     except Exception as e:
         LOG.exception("피드 가져오기 실패: %s (%s)", feed_url, e)
         summary.feed_errors[feed_url] = f"가져오기 실패: {e}"
+        summary.unreadable[feed_url] = _outage_cause(e)
         _gh_annotation("error", f"피드 가져오기 실패 [{feed_url}]: {e}")
         return 2
 
@@ -1670,6 +1681,102 @@ def _process_feed(
     return 0
 
 
+# 이 시간 넘게 계속 못 읽어야 Slack으로 알립니다. 몇 시간짜리 짧은 장애는 저절로 풀립니다.
+_OUTAGE_ALERT_AFTER = timedelta(hours=12)
+
+
+def _outage_cause(e: Exception) -> str:
+    if "WAF" in str(e):
+        return "학교 방화벽 차단"
+    if getattr(getattr(e, "response", None), "status_code", None) == 404:
+        return "주소 없음(404)"
+    return "사이트 장애 또는 연결 실패"
+
+
+def _is_main_feed(feed_url: str) -> bool:
+    """모든 게시판의 글이 함께 올라오는 전체 피드(https://…/feed/)인지."""
+    return urlsplit(feed_url).path.strip("/") == "feed"
+
+
+def _send_notice(cfg: Config, lines: list[str]) -> bool:
+    """새 글이 아닌 운영 안내를 보냅니다. 실패해도 실행 결과에 영향을 주지 않습니다."""
+    text = "\n".join(lines)
+    if cfg.dry_run:
+        print(f"\n{text}\n")
+        return True
+    payload = {"text": text, "unfurl_links": False, "unfurl_media": False}
+    try:
+        send_to_slack(cfg.slack_webhook_url or "", payload, dry_run=False)
+    except Exception as e:
+        LOG.warning("장애 안내를 보내지 못했습니다(다음 실행에서 다시 시도): %s", e)
+        return False
+    return True
+
+
+def _report_outages(cfg: Config, state: dict[str, Any], summary: _RunSummary) -> None:
+    """오래 못 읽는 피드를 Slack에 한 번 알리고, 다시 읽히면 한 번 알립니다.
+
+    조용한 것이 "새 글 없음"인지 고장인지 Slack만 봐서는 알 수 없기 때문입니다. 기록은 첫
+    실패, 알림, 복구 때만 바뀌므로 장애가 길어져도 커밋이 쌓이지 않습니다.
+    """
+    now = datetime.now(timezone.utc)
+    titles = state.get("feed_titles")
+    titles = {**(titles if isinstance(titles, dict) else {}), **summary.feed_labels}
+    state["feed_titles"] = {u: titles[u] for u in cfg.feed_urls if u in titles}
+
+    def name(url: str) -> str:
+        return _slack_escape(str(titles.get(url) or url))
+
+    saved = state.get("feed_failures")
+    records: dict[str, dict[str, Any]] = {}
+    due: list[tuple[str, datetime]] = []
+    recovered: dict[str, dict[str, Any]] = {}
+    for url in cfg.feed_urls:
+        old = saved.get(url) if isinstance(saved, dict) else None
+        since = _parse_iso_utc(old.get("since")) if isinstance(old, dict) else None
+        alerted = isinstance(old, dict) and since is not None and old.get("alerted") is True
+        if url in summary.unreadable:
+            since = since or now
+            records[url] = {"since": since.isoformat(), "alerted": alerted}
+            if not alerted and now - since >= _OUTAGE_ALERT_AFTER:
+                due.append((url, since))
+        elif alerted and isinstance(old, dict):
+            recovered[url] = old
+
+    if due:
+        lines = ["⚠️ *GSAI 알림 봇: 게시판을 읽지 못하고 있습니다*"]
+        for url, since in due:
+            start = since.astimezone(_KST).strftime("%m/%d %H:%M")
+            lines.append(f"• {name(url)} — {summary.unreadable[url]}, {start}부터")
+        if any(_is_main_feed(u) and u not in summary.unreadable for u in cfg.feed_urls):
+            lines.append(
+                "새 글은 전체 피드로 계속 알립니다. 이 게시판의 주소가 바뀌었는지 확인해 주세요."
+            )
+        else:
+            lines.append(
+                "그동안 새 글 알림이 오지 않을 수 있으니 급한 공지는 홈페이지에서 확인하세요. "
+                "계속 다시 시도하며, 복구되면 알려 드립니다."
+            )
+        server, repo, run = (
+            os.getenv(k) for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")
+        )
+        if server and repo and run:
+            lines.append(f"<{server}/{repo}/actions/runs/{run}|실행 기록 보기>")
+        if _send_notice(cfg, lines):
+            for url, _since in due:
+                records[url]["alerted"] = True
+
+    if recovered:
+        names = ", ".join(name(u) for u in recovered)
+        if not _send_notice(cfg, [f"✅ GSAI 알림 봇: 다시 정상적으로 읽고 있습니다 — {names}"]):
+            records.update(recovered)
+
+    if records:
+        state["feed_failures"] = records
+    else:
+        state.pop("feed_failures", None)
+
+
 def run_once(cfg: Config) -> int:
     now = _now_kst()
     if cfg.quiet_hours is not None and _in_quiet_hours(now.hour, cfg.quiet_hours):
@@ -1747,6 +1854,10 @@ def run_once(cfg: Config) -> int:
             if exit_code:
                 overall_exit = exit_code
             persist()
+        try:
+            _report_outages(cfg, state, summary)
+        except Exception as e:  # 부가 기능이므로 알림 자체의 결과를 바꾸지 않습니다.
+            LOG.exception("장애 안내 처리 실패: %s", e)
     finally:
         persist()
 
