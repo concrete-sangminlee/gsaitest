@@ -34,7 +34,8 @@ def test_commit_step_runs_even_if_notifier_failed():
     block = _step_block("Commit state.json (if changed)")
     m = re.search(r"^\s+if:\s*(.+)$", block, re.MULTILINE)
     assert m, "commit 단계에 if: 조건이 없습니다"
-    assert "always()" in m.group(1) or "!cancelled()" in m.group(1)
+    # "always() && success()"처럼 조건이 덧붙으면 실패한 실행에서 커밋이 빠집니다.
+    assert re.fullmatch(r"(\$\{\{\s*)?always\(\)(\s*\}\})?", m.group(1).strip())
 
 
 def test_commit_step_detects_untracked_state_file():
@@ -184,3 +185,25 @@ def test_install_step_does_not_upgrade_tools_on_the_fly():
     block = _step_block("Install dependencies")
     assert "pip install -r requirements.txt" in block
     assert "--upgrade" not in block
+
+
+def test_notifier_writes_the_file_the_commit_step_commits():
+    """다른 파일에 쓰면 기준점이 저장되지 않아, 실행은 모두 초록인데 알림이 영영 오지 않습니다."""
+    assert _env_expr("STATE_FILE").strip().strip("\"'") == "state.json"
+    assert "git add state.json" in _text()
+
+
+def test_concurrency_group_is_one_fixed_name():
+    """실행마다 이름이 다르면 겹친 실행이 같은 글을 두 번 보냅니다."""
+    m = re.search(r"^concurrency:\s*\n\s+group:\s*(\S+)\s*$", _text(), re.MULTILINE)
+    assert m and "${{" not in m.group(1)
+
+
+def test_workflow_may_push_state():
+    assert re.search(r"^permissions:\s*\n\s+contents:\s*write\s*$", _text(), re.MULTILINE)
+
+
+def test_env_expressions_resolve_to_the_documented_values():
+    assert _env_expr("INITIAL_NOTIFY_COUNT").strip().endswith("&& '1' || '0' }}")
+    assert _env_expr("QUIET_HOURS").strip().endswith("&& vars.QUIET_HOURS || '' }}")
+    assert _env_expr("ON_STATE_MISS").strip().strip("\"'") == "skip"
