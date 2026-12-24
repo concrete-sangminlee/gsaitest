@@ -213,3 +213,35 @@ def test_api_failure_raises_runtime_error_without_token(monkeypatch):
             dry_run=False,
         )
     assert "secret_tok_123" not in str(info.value)
+
+
+def test_callout_links_to_poster_or_image(monkeypatch):
+    """세미나의 일시·장소는 포스터에만 있어, Notion 기록에서도 바로 열 수 있어야 합니다."""
+    monkeypatch.setattr(gn, "Client", _FakeClient)
+    img = '<img src="/wp-content/uploads/a.jpg">'
+
+    def post(board: str, body: str) -> dict[str, Any]:
+        link = "https://gsai.snu.ac.kr/2/"
+        return {
+            "title": "글",
+            "link": link,
+            "tags": [{"term": board}],
+            "content": [{"value": body}],
+        }
+
+    items = [
+        post("세미나 게시판", "글" + img),
+        post("장학/국제", img),
+        post("장학/국제", "글" + img),
+    ]
+    gn.send_to_notion(token="t", page_id=_PAGE_ID, feed_title="T", items=items, dry_run=False)
+    assert _FakeClient.last_instance is not None
+    blocks = _FakeClient.last_instance.blocks.children.calls[0]
+    texts = [
+        "".join(part["text"]["content"] for part in b["callout"]["rich_text"])
+        for b in blocks
+        if b["type"] == "callout"
+    ]
+    assert texts[0].endswith("원문 보기  ·  🖼️ 포스터(일시·장소)")
+    assert texts[1].endswith("원문 보기  ·  🖼️ 본문 이미지")
+    assert texts[2].endswith("원문 보기")
