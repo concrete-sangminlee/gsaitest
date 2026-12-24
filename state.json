@@ -2,9 +2,9 @@
   "version": 1,
   "feeds": {
     "https://gsai.snu.ac.kr/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18679/",
-      "updated_at": "2026-12-22T09:15:11.359094+00:00",
-      "last_published": "2026-12-22T09:57:10+00:00"
+      "last_id": "https://gsai.snu.ac.kr/18683/",
+      "updated_at": "2026-12-24T02:54:40.068606+00:00",
+      "last_published": "2026-12-24T11:06:30+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/": {
       "last_id": "https://gsai.snu.ac.kr/18611/",
@@ -12,9 +12,9 @@
       "last_published": "2026-11-19T15:24:53+00:00"
     },
     "https://gsai.snu.ac.kr/category/board_3_gn_44wycjtw_20201202131822/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18679/",
-      "updated_at": "2026-12-22T09:15:14.025181+00:00",
-      "last_published": "2026-12-22T09:57:10+00:00"
+      "last_id": "https://gsai.snu.ac.kr/18683/",
+      "updated_at": "2026-12-24T02:54:42.733392+00:00",
+      "last_published": "2026-12-24T11:06:30+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-yt0a40XN-20220217142409/feed/": {
       "last_id": "https://gsai.snu.ac.kr/18674/",
@@ -43,8 +43,6 @@
     }
   },
   "sent_articles": {
-    "https://gsai.snu.ac.kr/2026학년도-2학기-ANCHOR사업단-이공계-외국인-/": "2026-11-23T08:54:34.213855+00:00",
-    "https://gsai.snu.ac.kr/18619/": "2026-11-23T08:54:34.213855+00:00",
     "https://gsai.snu.ac.kr/인턴십-2027-안랩-체험형-인턴십-1130/": "2026-11-24T10:49:40.879561+00:00",
     "https://gsai.snu.ac.kr/18623/": "2026-11-24T10:49:40.879561+00:00",
     "https://gsai.snu.ac.kr/채용-2026-신입-전-직군-공개채용1129/": "2026-11-24T10:49:40.879561+00:00",
@@ -60,6 +58,17 @@
     "https://gsai.snu.ac.kr/2027-1-삼성꿈-장학재단-글로벌-장학생-선발-안내1/": "2026-12-18T13:04:54.130511+00:00",
     "https://gsai.snu.ac.kr/18674/": "2026-12-18T13:04:54.130511+00:00",
     "https://gsai.snu.ac.kr/2027학년도-1학기-창업학점제-신청-안/": "2026-12-22T02:17:03.492740+00:00",
-    "https://gsai.snu.ac.kr/18679/": "2026-12-22T02:17:03.492740+00:00"
+    "https://gsai.snu.ac.kr/18679/": "2026-12-22T02:17:03.492740+00:00",
+    "https://gsai.snu.ac.kr/18683/": "2026-12-24T02:54:40.068549+00:00"
+  },
+  "feed_titles": {
+    "https://gsai.snu.ac.kr/feed/": "협동과정 인공지능 전공",
+    "https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/": "입학/졸업",
+    "https://gsai.snu.ac.kr/category/board_3_gn_44wycjtw_20201202131822/feed/": "수학/성적",
+    "https://gsai.snu.ac.kr/category/board-89-GN-yt0a40XN-20220217142409/feed/": "장학/국제",
+    "https://gsai.snu.ac.kr/category/board-89-GN-4q7I1Z6R-20220215145657/feed/": "연구/대학생활",
+    "https://gsai.snu.ac.kr/category/board-89-GN-lB30HU92-20260227201516/feed/": "채용/행사/세미나",
+    "https://gsai.snu.ac.kr/category/board-89-GN-XLpzHDEo-20220216190236/feed/": "대학원 소식",
+    "https://gsai.snu.ac.kr/category/board-3-SM-C3hoa745-20210308115330/feed/": "세미나 게시판"
   }
 }
