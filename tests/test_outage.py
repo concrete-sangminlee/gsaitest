@@ -205,9 +205,11 @@ def test_bug_in_outage_report_does_not_break_the_run(bot, monkeypatch):
 
 
 def test_dry_run_prints_notice(bot, capsys):
-    bot.cfg = make_config(bot.state_file, feed_urls=[MAIN, BOARD])
     bot.broken = {BOARD: ConnectionError("x")}
     bot.run()
+    before = bot.state_file.read_bytes()
+    bot.cfg = make_config(bot.state_file, feed_urls=[MAIN, BOARD], dry_run=True)
     bot.run(13)
+    assert bot.state_file.read_bytes() == before
     assert "사이트 장애 또는 연결 실패" in capsys.readouterr().out
     assert bot.sent == []

@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 import gsai_notifier as gn
 
 
@@ -18,7 +20,7 @@ class FakeParsed:
 
 
 def make_config(state_file: Path, **overrides) -> gn.Config:
-    """테스트용 Config. dry_run이 기본 True라 실수로도 실제 전송이 일어나지 않습니다."""
+    """테스트용 Config. 실제 네트워크는 conftest의 _no_real_io가 막습니다."""
     params: dict[str, Any] = {
         "slack_webhook_url": "https://hooks.slack.com/x",
         "feed_urls": ["https://feed.a/"],
@@ -27,7 +29,7 @@ def make_config(state_file: Path, **overrides) -> gn.Config:
         "max_items_per_message": 10,
         "on_state_miss": "skip",
         "verify_ssl": True,
-        "dry_run": True,
+        "dry_run": False,
         "notion_token": None,
         "notion_page_id": None,
     }
@@ -38,6 +40,10 @@ def install_feeds(monkeypatch, mapping: dict) -> None:
     """fetch_feed가 URL별로 정해 둔 결과를 돌려주게 합니다(예외 객체면 발생시킴)."""
 
     def fake_fetch(url, *, verify_ssl):
+        if url not in mapping:
+            if "paged=" in url:  # WordPress는 없는 페이지에 404를 줍니다.
+                raise RuntimeError(f"피드에 항목이 없습니다: {url}")
+            pytest.fail(f"테스트가 준비하지 않은 주소를 요청했습니다: {url}")
         result = mapping[url]
         if isinstance(result, BaseException):
             raise result

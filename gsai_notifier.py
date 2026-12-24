@@ -6,7 +6,7 @@ GSAI(https://gsai.snu.ac.kr) 게시판의 새 글을 Slack(및 선택적으로 N
 1. FEED_URLS의 WordPress RSS 피드를 읽습니다(학교 방화벽 때문에 브라우저 User-Agent 사용).
 2. state.json의 피드별 기준 글(last_id) 이후 글만 새 글로 고릅니다. 기준 글이 사라지면
    발행 시각(last_published)으로, 최신 10개 밖으로 밀려나면 이전 페이지(?paged=N)로 복구합니다.
-3. sent_articles(30일)로 피드 간·실행 간 중복을 걸러 Slack에 보내고, 보낸 즉시 기록합니다.
+3. sent_articles(400일)로 피드 간·실행 간 중복을 걸러 Slack에 보내고, 보낸 즉시 기록합니다.
 4. state.json은 실제로 바뀐 경우에만 씁니다(GitHub Actions가 커밋).
 
 설정은 환경변수로 하며 전체 목록과 기본값은 env.example과 README.md에 있습니다.
@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 # 아래 서드파티 심볼들은 선택적(지연) import입니다. 라이브러리가 설치돼 있으면
 # 실제 객체가, 없으면 None이 바인딩됩니다. 고전적인 try/except import 관용구를
@@ -76,18 +76,30 @@ Entry = Mapping[str, Any]
 
 LOG = logging.getLogger("gsai_notifier")
 
+
+def _load_env_file() -> None:
+    """ENV_FILE(기본 .env)이 있으면 읽습니다. 이미 있는 환경변수는 덮어쓰지 않습니다."""
+    if load_dotenv is not None:
+        env_file = os.getenv("ENV_FILE", ".env")
+        if Path(env_file).is_file():
+            load_dotenv(env_file, override=False)
+
+
+# USER_AGENT, HTTP_RETRIES 등은 모듈을 읽을 때 정해지므로 .env를 그보다 먼저 읽어야 적용됩니다.
+_load_env_file()
+
 # 전송 이력 보관 기간. 기준 글이 피드에서 사라져 발행 시각으로 복구할 때
-# 이 이력이 중복 방지의 주 방어선이 되므로 넉넉하게 둡니다.
-_SENT_ARTICLES_MAX_AGE_DAYS = 30
+# 이 이력이 중복 방지의 주 방어선이 됩니다. 게시판 피드의 첫 페이지에는 9개월 전 글까지 있으므로
+# 그보다 길게 둡니다(이 사이트의 글은 1년에 100개 남짓이라 파일은 작게 유지됩니다).
+_SENT_ARTICLES_MAX_AGE_DAYS = 400
 
 # 이력이 비정상적으로 커지는 것을 막는 상한(오래된 항목부터 버립니다).
 _SENT_ARTICLES_MAX_KEYS = 2000
 
 # SNU 방화벽이 봇 UA를 차단하므로 브라우저 UA를 사용합니다(USER_AGENT로 재정의 가능).
-_USER_AGENT = os.getenv(
-    "USER_AGENT",
+_USER_AGENT = os.getenv("USER_AGENT") or (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
 _ACCEPT_HEADER = (
@@ -327,10 +339,7 @@ def _in_quiet_hours(hour: int, quiet_hours: tuple[int, int] | None) -> bool:
 
 def load_config() -> Config:
     # 1) .env(옵션) 로드
-    if load_dotenv is not None:
-        env_file = os.getenv("ENV_FILE", ".env")
-        if Path(env_file).exists():
-            load_dotenv(env_file, override=False)
+    _load_env_file()
 
     # 2) 환경변수 파싱
     slack_webhook_url = os.getenv("SLACK_WEBHOOK_URL") or None
@@ -473,6 +482,14 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _check_state_writable(path: Path) -> None:
+    """save_state가 쓸 임시 파일을 만들어 봅니다(못 만들면 OSError)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    probe = path.with_suffix(path.suffix + ".tmp")
+    probe.open("a", encoding="utf-8").close()
+    probe.unlink()
+
+
 def fetch_feed(url: str, *, verify_ssl: bool) -> Any:
     if requests is None or feedparser is None:  # pragma: no cover
         raise RuntimeError(
@@ -490,7 +507,22 @@ def fetch_feed(url: str, *, verify_ssl: bool) -> Any:
 
     # 일부 글의 본문은 src=\"…\"처럼 따옴표가 이스케이프된 채 나와 feedparser가 이미지 주소를
     # 버립니다. 세미나 포스터를 보여 주려면 풀어 줘야 합니다.
-    parsed = feedparser.parse(re.sub(rb'(?<!\\)\\+"', b'"', resp.content))
+    content = re.sub(rb'(?<!\\)\\+"', b'"', resp.content)
+    # 깨진 바이트가 하나라도 있으면 feedparser가 피드 전체를 다른 인코딩으로 읽어 모든 제목이
+    # 깨집니다. 그 바이트만 바꿔 나머지 글은 제대로 읽게 합니다.
+    if b"utf-8" in content[:200].lower():
+        content = content.decode("utf-8", errors="replace").encode("utf-8")
+    parsed = feedparser.parse(content)
+
+    # 응답이 중간에 끊기면 마지막 글이 발행 시각 없이 읽히거나 목록이 짧아져, 새 글을 놓치거나 옛
+    # 글을 다시 보낼 수 있습니다. 실패로 처리하고 다음 실행에서 다시 읽습니다. (제어 문자 같은
+    # 사소한 오류도 bozo로 표시되므로 끝 태그까지 봅니다.)
+    if (
+        parsed.entries
+        and parsed.get("bozo")
+        and not content.rstrip().endswith((b"</rss>", b"</feed>", b"</rdf:RDF>"))
+    ):
+        raise RuntimeError(f"피드 응답이 중간에 끊겼습니다: {url}")
 
     # 항목이 0개면 정상 응답이 아닐 가능성이 큽니다(차단/장애/포맷 변경).
     # 조용히 "새 글 없음"으로 넘어가면 알림이 멈춘 걸 알 수 없으므로 실패로 처리합니다.
@@ -567,7 +599,9 @@ _HTML_TAG = re.compile(r"<[^<>]+>")
 
 
 _UPLOADED_IMAGE = re.compile(
-    r"""<img\b[^>]*?\bsrc=["']([^"'\s]*/wp-content/uploads/[^"'\s]+\.(?:jpe?g|png|gif))["']""", re.I
+    r"""<img\b[^>]{0,2000}?\bsrc=["']([^"'\s]{0,300}?/wp-content/uploads/"""
+    r"""[^"'\s]{1,300}?\.(?:jpe?g|png|gif))["']""",
+    re.I,
 )
 _SEMINAR_BOARD = "세미나 게시판"
 
@@ -616,9 +650,10 @@ def entry_excerpt(entry: Entry, limit: int) -> str:
         return ""
     text = _html_to_text(raw).strip(" |")
     # WordPress가 붙이는 "더 보기" 꼬리는 정보가 없으므로 뗍니다.
-    text = re.sub(
-        r"\s*(\[(?:…|&hellip;|\.\.\.)\]|The post .+ appeared first on .+)$", "", text
-    ).strip()
+    if len(text) < 2000:  # 더 길면 꼬리는 어차피 잘려 나가고, 긴 글에서는 이 정규식이 느립니다.
+        text = re.sub(
+            r"\s*(\[(?:…|&hellip;|\.\.\.)\]|The post .+ appeared first on .+)$", "", text
+        ).strip()
     if len(text) <= limit:
         return text
     cut = text[:limit]
@@ -644,7 +679,7 @@ _DEADLINE = re.compile(
 _RANGE_CONTINUES = re.compile(rf"\s*(?:[~～–-]|부터|명)|.{{0,15}}?[~～–—-]\s*{_DATE}")
 # 기한이 바뀌었다는 표시("→ 12. 18.", "연장: …"). 앞의 옛 기한을 보여 주지 않습니다.
 _DEADLINE_CHANGED = re.compile(r"(?:까지)?\s*(?:→|\(?(?:기한\s*)?(?:연장|변경))")
-_STRUCK_TEXT = re.compile(r"<(s|del|strike)\b[^<>]*>.*?</\1>", re.I | re.S)
+_STRUCK_TEXT = re.compile(r"<(s|del|strike)\b[^<>]*>(?:(?!<\1\b).)*?</\1>", re.I | re.S)
 
 
 def entry_deadline(entry: Entry) -> str:
@@ -1037,7 +1072,7 @@ def format_slack_payload(
     # 있으면 무슨 글인지 알 수 없으므로 첫 글 제목을 넣습니다.
     first_title = entry_title(items[0]) if items else ""
     if not first_title:
-        fallback = f"📢 {feed_title} 새 글 {count}건"
+        fallback = f"📢 {_slack_escape(feed_title)} 새 글 {count}건"
     elif count == 1:
         fallback = f"📢 {_slack_escape(first_title)}"
     else:
@@ -1068,10 +1103,12 @@ def _without_images(payload: dict[str, Any]) -> dict[str, Any] | None:
     """이미지 블록을 뺀 같은 메시지. 이미지가 없었으면 None."""
     attachments = [
         {**a, "blocks": [b for b in a["blocks"] if b["type"] != "image"]}
-        for a in payload["attachments"]
+        for a in payload.get("attachments", [])
     ]
     return (
-        None if attachments == payload["attachments"] else {**payload, "attachments": attachments}
+        None
+        if attachments == payload.get("attachments", [])
+        else {**payload, "attachments": attachments}
     )
 
 
@@ -1140,8 +1177,8 @@ def send_to_slack(
 def _normalize_notion_page_id(page_id_or_url: str) -> str:
     """
     Notion 페이지 ID를 정규화합니다.
-    URL 형식: https://www.notion.so/Notice-27e2cbf5657380319715fa24fb5d4d15
-    -> 페이지 ID: 27e2cbf5657380319715fa24fb5d4d15 (하이픈 제거, 32자 hex)
+    URL 형식: https://www.notion.so/Notice-0123456789abcdef0123456789abcdef
+    -> 페이지 ID: 0123456789abcdef0123456789abcdef (하이픈 제거, 32자 hex)
     """
     s = (page_id_or_url or "").strip()
     if not s:
@@ -1198,17 +1235,15 @@ def send_to_notion(
 
     normalized_page_id = _normalize_notion_page_id(page_id)
     if not normalized_page_id:
-        raise ValueError(f"유효하지 않은 Notion 페이지 ID: {page_id}")
+        raise ValueError("Notion 페이지 ID가 비어 있습니다(NOTION_PAGE_ID)")
 
     # 정규화된 페이지 ID가 32자 hex가 아니면 에러
     if len(normalized_page_id) != 32 or not all(
         c in "0123456789abcdef" for c in normalized_page_id.lower()
     ):
-        raise ValueError(
-            f"정규화된 페이지 ID가 유효하지 않습니다: {normalized_page_id} (원본: {page_id})"
-        )
+        # 값 자체는 공개 로그에 남기지 않습니다.
+        raise ValueError("Notion 페이지 ID 형식이 올바르지 않습니다(NOTION_PAGE_ID, 32자 hex)")
 
-    LOG.debug("페이지 ID 정규화: %s -> %s", page_id[:50], normalized_page_id)
     client = Client(auth=token)
 
     # 각 글을 Notion 블록으로 추가
@@ -1329,22 +1364,17 @@ def send_to_notion(
     # 100개를 초과하면 순서를 유지한 채 여러 번 나눠서 append합니다.
     chunks = list(_chunked(blocks, 100))
     try:
-        LOG.debug(
-            "Notion API 호출: page_id=%s, blocks=%d개, append 호출=%d회",
-            normalized_page_id,
-            len(blocks),
-            len(chunks),
-        )
+        LOG.debug("Notion API 호출: blocks=%d개, append 호출=%d회", len(blocks), len(chunks))
         for chunk in chunks:
             client.blocks.children.append(block_id=normalized_page_id, children=chunk)
         LOG.info("Notion 전송 완료: %d개 글을 페이지에 추가했습니다.", len(items))
     except Exception as e:
         error_msg = str(e)
-        LOG.error("Notion API 실패: %s", error_msg, exc_info=True)
+        LOG.error("Notion API 실패: %s", error_msg)
         # 더 자세한 에러 정보 출력
         if hasattr(e, "response") and hasattr(e.response, "text"):
             LOG.error("Notion API 응답: %s", e.response.text[:500])
-        raise RuntimeError(f"Notion API 실패: {error_msg}") from e
+        raise RuntimeError(f"Notion API 실패: {error_msg}") from None
 
 
 # ---------------------------------------------------------------------------
@@ -1380,14 +1410,19 @@ def _dispatch_items(
     """
     chunks = list(_chunked(items, cfg.max_items_per_message))
     for idx, chunk in enumerate(chunks, start=1):
-        payload = format_slack_payload(
-            feed_title,
-            chunk,
-            feed_url=feed_url,
-            site_url=site_url,
-            index=idx,
-            total=len(chunks),
-        )
+        try:
+            payload = format_slack_payload(
+                feed_title,
+                chunk,
+                feed_url=feed_url,
+                site_url=site_url,
+                index=idx,
+                total=len(chunks),
+            )
+        except Exception as e:
+            # 이상한 글 하나 때문에 그 피드의 알림이 매번 막히지 않게 제목과 링크만이라도 보냅니다.
+            LOG.warning("메시지를 꾸미지 못해 단순 형식으로 보냅니다: %s", e, exc_info=True)
+            payload = _fallback_payload(feed_title, chunk)
         delivered = False
         if not cfg.dry_run and (plain := _without_images(payload)) is not None:
             # 이미지가 든 메시지는 재시도 없이 한 번만 보냅니다. Slack이 포스터를 느리게 받아
@@ -1467,6 +1502,8 @@ class _RunSummary:
     sent: list[tuple[str, str]] = field(default_factory=list)
     # 이번 실행에서 못 읽은 피드와 원인(장애 알림용). Slack 전송 실패는 포함하지 않습니다.
     unreadable: dict[str, str] = field(default_factory=dict)
+    # 이전 페이지(?paged=N)를 읽다 실패한 피드
+    pages_unread: set[str] = field(default_factory=set)
 
 
 def _gh_annotation(level: str, message: str) -> None:
@@ -1477,12 +1514,14 @@ def _gh_annotation(level: str, message: str) -> None:
     print(f"::{level}::{escaped}", flush=True)
 
 
+def _md_plain(text: str) -> str:
+    """피드에서 온 글자가 실행 요약에서 링크·이미지·HTML로 해석되지 않게 합니다."""
+    text = html.escape(" ".join(text.split()), quote=False)
+    return text.replace("[", "\\[").replace("]", "\\]")
+
+
 def _md_cell(text: str) -> str:
-    return " ".join(text.split()).replace("|", "\\|")
-
-
-def _md_link_text(text: str) -> str:
-    return " ".join(text.split()).replace("[", "\\[").replace("]", "\\]")
+    return _md_plain(text).replace("|", "\\|")
 
 
 def _write_step_summary(lines: list[str]) -> None:
@@ -1515,7 +1554,8 @@ def _run_summary_markdown(
         lines.append(f"**보낸 글 {len(summary.sent)}건**")
         lines.append("")
         for title, link in summary.sent:
-            text = _md_link_text(title or "(제목 없음)")
+            text = _md_plain(title or "(제목 없음)")
+            link = quote(link, safe=":/?#@!$&'*+,;=%~")
             lines.append(f"- [{text}]({link})" if link else f"- {text}")
         lines.append("")
     if summary.notion_failures:
@@ -1578,11 +1618,12 @@ def _extend_with_older_pages(
 ) -> list[Entry]:
     """기준 글이 첫 페이지에 없을 때 이전 페이지를 이어 읽습니다.
 
-    실행 간격(GitHub 예약은 9~26시간)에 한 피드에 10개 넘게 올라오면 기준 글과 그 사이
+    실행 간격(GitHub 예약은 실측 최대 26시간)에 한 피드에 10개 넘게 올라오면 기준 글과 그 사이
     글들이 첫 페이지 밖으로 밀려나, 첫 페이지만 보면 밀려난 글을 영영 놓칩니다.
     기준 글을 찾거나, 지난 실행의 최신 발행 시각보다 오래된 글까지 읽으면 멈춥니다.
     (기준 글이 삭제되었을 뿐이면 첫 페이지가 이미 그 시각을 넘으므로 추가 요청이 없습니다.)
-    이전 페이지를 못 가져오면 지금까지 읽은 것으로 진행합니다.
+    이전 페이지를 못 가져오면 지금까지 읽은 것으로 진행하되, 호출자가 기준점을 옮기지 않아
+    다음 실행에서 다시 읽습니다.
     """
     cutoff = _parse_iso_utc(last_published)
     combined = list(entries)
@@ -1600,6 +1641,7 @@ def _extend_with_older_pages(
                 LOG.info("이전 페이지 %d가 없어 여기까지 읽었습니다: %s", page, feed_url)
             else:
                 LOG.warning("이전 페이지 %d를 가져오지 못했습니다(%s): %s", page, feed_url, e)
+                summary.pages_unread.add(feed_url)
             break
         older = [e for e in (parsed.entries or []) if entry_uid(e) not in seen]
         if not older:
@@ -1693,8 +1735,13 @@ def _process_feed(
             cfg, feed_url, entries, last_seen_id, last_published, summary
         )
 
+    bookmark_seen = any(_is_bookmark(e, last_seen_id) for e in entries)
+    # 이전 페이지를 읽다 실패해 기준 글까지 닿지 못했으면 기준점을 그대로 둡니다. 다음 실행이 다시
+    # 읽고, 이번에 보낸 글은 전송 이력이 걸러 줍니다. 옮기면 못 읽은 글을 영영 놓칩니다.
+    keep_bookmark = feed_url in summary.pages_unread and not bookmark_seen
+
     new_entries, newest_id, found = compute_new_entries(entries, last_seen_id, last_published)
-    if found and new_entries and not any(_is_bookmark(e, last_seen_id) for e in entries):
+    if found and new_entries and not bookmark_seen and not keep_bookmark:
         # 기준 글이 사라졌지만 발행 시각으로 복구된 경우입니다.
         summary.state_recoveries += 1
     # 다른 피드 또는 이전 실행에서 이미 보낸 글 제거 (uid+link 이중 검사)
@@ -1730,7 +1777,8 @@ def _process_feed(
 
         _mark_entries_sent(items, sent_ids, sent_articles)
         # 어쨌든 최신 기준점으로 재설정(다음 실행부터 정상 동작)
-        feeds[feed_url] = _feed_state_record(newest_id, entries)
+        if not keep_bookmark:
+            feeds[feed_url] = _feed_state_record(newest_id, entries)
         return 0
 
     if not new_entries:
@@ -1739,7 +1787,22 @@ def _process_feed(
         # 같은 글을 다시 보내지 않습니다. 반대로 실제 변화가 없으면 기록하지
         # 않습니다(매 실행 state.json이 바뀌어 불필요한 커밋이 쌓이므로).
         desired = _feed_state_record(newest_id, entries)
-        if newest_id and _feed_state_changed(feed_state, desired):
+        # 기준 글이 사라지고 더 새로운 글도 없으면(잠시 비공개, 낡은 캐시) 그대로 둡니다. 옛 글로
+        # 되돌리면 그 글이 다시 나타났을 때 새 글로 오인하고, state.json도 오락가락합니다.
+        seen_until = _parse_iso_utc(last_published)
+        now_until = _parse_iso_utc(desired.get("last_published"))
+        went_back = (
+            not bookmark_seen
+            and seen_until is not None
+            and now_until is not None
+            and now_until <= seen_until
+        )
+        if (
+            newest_id
+            and not keep_bookmark
+            and not went_back
+            and _feed_state_changed(feed_state, desired)
+        ):
             feeds[feed_url] = desired
         return 0
 
@@ -1758,6 +1821,9 @@ def _process_feed(
         return slack_failed(feed_title, e)
 
     _mark_entries_sent(new_entries, sent_ids, sent_articles)
+    if keep_bookmark:
+        LOG.info("이전 페이지를 못 읽어 기준점을 옮기지 않습니다: %s", feed_url)
+        return 0
     feeds[feed_url] = _feed_state_record(newest_id, entries)
     LOG.info("상태 업데이트: %s -> %s", last_seen_id, newest_id)
     return 0
@@ -1894,6 +1960,14 @@ def run_once(cfg: Config) -> int:
             ]
         )
         return 4
+    if not cfg.dry_run:
+        try:
+            _check_state_writable(cfg.state_file)
+        except OSError as e:
+            # 보낸 기록을 남길 수 없으면 같은 글을 매 실행 다시 보내게 되므로 보내기 전에 멈춥니다.
+            LOG.error("상태 파일을 쓸 수 없어 전송을 중단합니다(%s): %s", cfg.state_file, e)
+            _gh_annotation("error", f"상태 파일을 쓸 수 없음: {e}")
+            return 4
     feeds: dict[str, Any] = state.setdefault("feeds", {})
 
     # 영구 전송 이력: 이전 실행에서 보낸 글도 중복 방지 (uid+link 모두 기록)
@@ -1904,7 +1978,7 @@ def run_once(cfg: Config) -> int:
     # 같은 dict 객체를 state에 걸어 두어, 전송 직후 기록된 이력이 저장에 바로 반영되게 합니다.
     state["sent_articles"] = sent_articles
 
-    # 바뀐 것이 있을 때만 씁니다. 30일 지난 이력 정리처럼 동작에 영향 없는 변화만으로
+    # 바뀐 것이 있을 때만 씁니다. 400일 지난 이력 정리처럼 동작에 영향 없는 변화만으로
     # state.json이 바뀌면 의미 없는 커밋이 생기므로, 그런 정리는 다음 실제 변화 때 함께
     # 반영됩니다(남아 있는 오래된 항목은 읽을 때 걸러지므로 무해합니다). 반면 이력이
     # 없거나 형식이 깨진 경우의 정리는 실제 변화로 보고 씁니다. 파일이 없으면 항상 만듭니다.
@@ -1913,6 +1987,8 @@ def run_once(cfg: Config) -> int:
     )
 
     def persist() -> None:
+        if cfg.dry_run:  # 연습 실행이 새 글을 '보낸 글'로 기록하면 실제 실행에서 빠집니다.
+            return
         if not cfg.state_file.exists() or _state_fingerprint(state) != baseline:
             save_state(cfg.state_file, state)
 
@@ -1958,11 +2034,22 @@ def run_once(cfg: Config) -> int:
     return overall_exit
 
 
+class _OneLineFormatter(logging.Formatter):
+    """피드에서 온 줄바꿈이 `::error::` 같은 Actions 명령 줄을 만들지 못하게 합니다."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return super().format(record).replace("\r", " ").replace("\n", "\n| ")
+
+
 def main() -> int:
-    logging.basicConfig(
-        level=os.getenv("LOG_LEVEL", "INFO").upper(),
-        format="%(asctime)s %(levelname)s %(name)s - %(message)s",
-    )
+    handler = logging.StreamHandler()
+    handler.setFormatter(_OneLineFormatter("%(asctime)s %(levelname)s %(name)s - %(message)s"))
+    level = logging.getLevelName((os.getenv("LOG_LEVEL") or "INFO").strip().upper())
+    logging.basicConfig(level=level if isinstance(level, int) else logging.INFO, handlers=[handler])
+    # HTTP 라이브러리는 요청 주소를 로그에 적습니다. 주소에 Notion 페이지 ID(httpx, INFO)와
+    # Slack webhook 경로(urllib3, DEBUG)가 들어 있으므로 LOG_LEVEL과 무관하게 경고부터만 남깁니다.
+    for noisy in ("httpx", "httpcore", "urllib3"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     try:
         cfg = load_config()
     except Exception as e:

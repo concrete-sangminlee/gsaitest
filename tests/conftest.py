@@ -7,9 +7,25 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import types
 from pathlib import Path
+
+# gsai_notifier는 import할 때 설정을 읽습니다. 개발자의 실제 .env나 셸 변수가 테스트에 섞이지 않게
+# import 전에 없는 파일을 가리키고, 관련 변수를 지웁니다.
+os.environ["ENV_FILE"] = str(Path(__file__).resolve().parent / "no-such.env")
+for _name in (
+    "HTTP_RETRIES",
+    "HTTP_BACKOFF",
+    "HTTP_BACKOFF_MAX",
+    "SLACK_EXCERPT_CHARS",
+    "FEED_EXTRA_PAGES",
+    "FEED_PUBDATE_IS_KST",
+    "USER_AGENT",
+    "QUIET_HOURS",
+):
+    os.environ.pop(_name, None)
 
 # 저장소 루트를 sys.path에 올려 `import gsai_notifier`가 해석되도록 합니다.
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -84,3 +100,16 @@ def _isolate_from_github_actions(monkeypatch):
     """
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_io(monkeypatch, tmp_path):
+    """코드가 망가져도 테스트가 실제 네트워크나 저장소 파일을 건드리지 못하게 합니다."""
+
+    def blocked(*_args, **_kwargs):
+        raise AssertionError("테스트가 실제 네트워크를 쓰려 했습니다")
+
+    monkeypatch.setattr(gsai_notifier.requests, "get", blocked)
+    monkeypatch.setattr(gsai_notifier.requests, "post", blocked)
+    monkeypatch.setattr(gsai_notifier, "Client", blocked)
+    monkeypatch.chdir(tmp_path)

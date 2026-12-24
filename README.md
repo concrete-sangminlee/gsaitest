@@ -53,8 +53,13 @@ Notion 페이지에도 함께 남길 수 있습니다(선택). GitHub Actions에
 
 1. 저장소 **Settings → Secrets and variables → Actions → Secrets**에 `SLACK_WEBHOOK_URL`을 추가합니다.
    Notion에도 남기려면 `NOTION_TOKEN`, `NOTION_PAGE_ID`도 추가합니다(선택).
-2. Actions 탭에서 **GSAI Notifier → Run workflow**로 한 번 실행합니다. 수동 실행은 처음 보는
-   게시판마다 최신 글 1건을 시험 삼아 보내므로, Slack에 메시지가 오면 설정이 끝난 것입니다.
+2. Actions 탭 왼쪽 목록에서 **GSAI RSS → Slack Notify**를 고른 뒤 **Run workflow**로 한 번 실행합니다.
+   - 저장소를 복사해 새로 설치했다면 **먼저 `state.json`을 지워 커밋하고 바로 실행**하세요. 수동 실행은
+     기준점이 없는 게시판마다 최신 글 1건(최대 8건)을 시험 삼아 보내므로, Slack에 메시지가 오면 설정이
+     끝난 것입니다. (예약 실행이 먼저 돌면 기준점만 저장되어 시험 전송이 없습니다.)
+   - `state.json`을 그대로 두면 새 글이 있을 때만 보냅니다. 새 글이 없으면 실행은 초록이고 요약에
+     `➖ 새 글 없음`만 나오며, Slack에는 아무것도 보내지 않으므로 Webhook이 맞는지는 확인되지 않습니다.
+     이미 운영 중인 저장소의 `state.json`은 지우지 마세요(지난 글이 채널에 다시 올라갑니다).
 3. 이후에는 약 2시간마다 예약 실행이 돕니다(몇 시간씩 밀릴 수 있음). 제때 받으려면 아래 외부 스케줄러를 설정하세요.
 
 ### 외부 스케줄러로 정시 실행 (권장, 약 5분)
@@ -102,8 +107,9 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp env.example .env            # SLACK_WEBHOOK_URL 등 값 채우기
 
-DRY_RUN=true INITIAL_NOTIFY_COUNT=2 python gsai_notifier.py   # Slack 대신 콘솔 출력으로 확인
-python gsai_notifier.py                                        # 실제 전송
+DRY_RUN=true INITIAL_NOTIFY_COUNT=2 python gsai_notifier.py   # 최신 글 2건을 콘솔에만 출력(기록 안 남김)
+INITIAL_NOTIFY_COUNT=1 python gsai_notifier.py                # 첫 실행: 최신 글 1건을 Slack으로 시험 전송
+python gsai_notifier.py                                       # 이후: 새 글만 전송
 ```
 
 서버의 cron으로 돌린다면 30분 간격이면 충분합니다. 더 자주 부르면 대학 서버에 부담이 되고
@@ -137,7 +143,7 @@ python gsai_notifier.py                                        # 실제 전송
 | `last_id` | 피드별 "마지막으로 본 글". 이 글 이후만 새 글로 봅니다 | 영구 |
 | 이전 페이지 읽기 | 기준 글이 최신 10개 밖으로 밀려나면 `?paged=2`부터 최대 3페이지 더 읽습니다. 평소에는 추가 요청이 없습니다 | - |
 | `last_published` | 그 시점 피드의 최신 발행 시각. 기준 글이 삭제되어도 발행 시각으로 새 글을 복구합니다 | 영구 |
-| `sent_articles` | 보낸 글을 기록해 피드 간·실행 간 중복 전송을 막습니다 | 30일 |
+| `sent_articles` | 보낸 글을 기록해 피드 간·실행 간 중복 전송을 막습니다 | 400일 |
 
 - **글 식별**: 글은 **글 번호 주소**(`https://gsai.snu.ac.kr/18486/`)로 구별합니다. 이 사이트의 RSS
   `guid`는 제목을 앞 30자에서 자른 주소라, 앞부분이 같은 두 글이 같은 값을 가져 새 글이 누락될 수
@@ -164,7 +170,9 @@ python gsai_notifier.py                                        # 실제 전송
   지수 백오프로 재시도합니다.
 - **`state.json` 손상**(충돌 표식, 잘못된 JSON 등): 아무것도 보내지 않고 파일도 건드리지 않은 채
   종료 코드 4로 멈춥니다. git 기록에서 이전 버전을 복구하세요. 파일이 없을 때만 첫 실행으로 봅니다.
-- 로그에는 Slack webhook URL이나 Notion 토큰이 일부라도 남지 않습니다.
+- **상태 파일을 쓸 수 없을 때**(서버의 권한·디스크 문제): 보낸 기록을 남길 수 없으면 같은 글을 계속
+  다시 보내게 되므로, 아무것도 보내지 않고 종료 코드 4로 멈춥니다.
+- 로그에는 Slack webhook URL이나 Notion 토큰·페이지 ID가 일부라도 남지 않습니다.
 
 ## 운영
 
@@ -194,7 +202,9 @@ GitHub은 public 저장소에 60일간 활동이 없으면 예약 실행을 끕�
 ## 설정 변수
 
 GitHub Actions에서는 워크플로우가 필요한 값을 정해 두었으므로 Secrets만 넣으면 됩니다.
-전체 설명은 [`env.example`](env.example)에 있습니다.
+전체 설명은 [`env.example`](env.example)에 있습니다. 표의 다른 값을 바꾸려면
+`.github/workflows/gsai_notify.yml`의 `Run notifier` 단계 `env:`에 `SLACK_EXCERPT_CHARS: "80"`처럼 한 줄을
+추가해 커밋하세요(저장소 Variables로 바꿀 수 있는 값은 `QUIET_HOURS`뿐입니다).
 
 | 변수 | 설명 | 기본값 |
 |---|---|---|
@@ -212,7 +222,7 @@ GitHub Actions에서는 워크플로우가 필요한 값을 정해 두었으므�
 | `USER_AGENT` | 피드 요청 User-Agent (봇 형식은 학교 방화벽이 막음) | 브라우저 형식 |
 | `HTTP_RETRIES`, `HTTP_BACKOFF`, `HTTP_BACKOFF_MAX` | 일시적 오류 재시도 횟수·대기(초) | `3`, `0.5`, `30` |
 | `VERIFY_SSL` | SSL 인증서 검증 | `true` |
-| `DRY_RUN` | Slack 대신 콘솔 출력 | `false` |
+| `DRY_RUN` | Slack·Notion 대신 콘솔 출력 (상태 파일도 바꾸지 않음) | `false` |
 | `LOG_LEVEL` | 로그 수준 | `INFO` |
 | `ENV_FILE` | 읽을 `.env` 파일 경로 | `.env` |
 
@@ -230,13 +240,14 @@ pytest --cov=gsai_notifier --cov-branch --cov-report=term-missing --cov-fail-und
   흐름(중복 방지, 부분 실패, state 저장, 실행 요약)과 워크플로우 설정의 안전장치까지 검증합니다.
 - CI(`.github/workflows/ci.yml`)는 Python 3.10·3.11에서 위 검사를 모두 돌리며, branch 커버리지
   95% 미만이면 실패합니다. 제3자 액션은 커밋 SHA로 고정해야 하고(테스트가 검사), 코드가 읽는
-  설정 변수는 모두 `env.example`과 이 README에 적혀 있어야 합니다(테스트가 검사). 의존성은
-  Dependabot이 매월 묶어서 올립니다.
+  설정 변수는 모두 `env.example`과 이 README에 적혀 있어야 합니다(테스트가 검사). 의존성은 간접
+  의존성까지 버전을 고정해, CI를 거치지 않은 버전이 운영에 들어오지 않게 합니다.
+   Dependabot이 매월 묶어서 올립니다.
 
 | 파일 | 내용 |
 |---|---|
 | `gsai_notifier.py` | 봇 전체 (피드 조회, 새 글 판정, Slack·Notion 전송, 실행 요약) |
-| `state.json` | 피드별 기준점과 보낸 글 기록 (워크플로우가 커밋) |
+| `state.json` | 피드별 기준점과 보낸 글 기록, 게시판 이름(`feed_titles`), 지금 읽지 못하는 게시판(`feed_failures`, 장애 중에만) (워크플로우가 커밋) |
 | `.github/workflows/gsai_notify.yml` | 알림 실행 (예약·외부·수동) |
 | `.github/workflows/ci.yml` | 린트·타입·테스트 |
 | `env.example` | 설정 변수 설명 |
@@ -249,10 +260,11 @@ pytest --cov=gsai_notifier --cov-branch --cov-report=term-missing --cov-fail-und
 | 증상 | 원인과 조치 |
 |---|---|
 | 알림이 몇 시간씩 늦음 | GitHub 예약 실행이 밀림. [외부 스케줄러](#외부-스케줄러로-정시-실행-권장-약-5분)를 설정하세요 |
-| 실행이 빨간색, Slack 전송 실패 | Webhook URL이 비었거나 채널·앱이 삭제되어 무효(`no_service` 등). Secret을 새 URL로 바꾸세요 |
+| 실행이 빨간색, 설정 오류 | `SLACK_WEBHOOK_URL` Secret이 비어 있거나 `QUIET_HOURS` 값이 잘못됨(`22-8`처럼 0~23시 두 개). 오류 표시에 나온 항목을 고치세요 |
+| 실행이 빨간색, Slack 전송 실패 | 채널·앱이 삭제되어 Webhook URL이 무효(`no_service` 등). Secret을 새 URL로 바꾸고 수동 실행하면 보내지 못한 글이 전송됩니다 |
 | Slack에 "게시판을 읽지 못하고 있습니다" | 학교 방화벽 차단, 사이트 장애, 게시판 주소 변경 중 하나이며 메시지에 원인이 나옵니다. 주소 없음(404)이 계속되면 워크플로우의 `FEED_URLS`를 새 주소로 바꾸세요 |
 | 실행이 빨간색, 피드 가져오기 실패 | 학교 방화벽 차단이나 사이트 장애. 오류 표시에 원인이 나옵니다. 다음 실행에서 밀린 글까지 보냅니다 |
 | 실행은 초록인데 Notion에만 안 남음 | Notion 토큰 만료·권한 문제. 실행 페이지의 경고를 확인하세요 |
-| 첫 실행에서 아무것도 안 옴 | 정상입니다. 예약 실행은 처음 보는 게시판의 기준점만 저장합니다(수동 실행은 1건 시험 전송) |
-| 종료 코드 4 | `state.json` 손상. git 기록에서 이전 버전을 복구하세요 |
+| 첫 실행에서 아무것도 안 옴 | 정상입니다. 예약 실행은 처음 보는 게시판의 기준점만 저장합니다. 수동 실행의 시험 전송(1건)도 `state.json`에 기준점이 없는 게시판에만 합니다 |
+| 종료 코드 4 | `state.json` 손상(git 기록에서 이전 버전을 복구) 또는 상태 파일을 쓸 수 없음(서버의 폴더 권한·디스크 확인) |
 | 오래 쉰 뒤 일부 글이 빠짐 | 이전 페이지를 최대 3페이지 더 읽어 피드당 최대 40개까지 보냅니다. 그보다 많이 쌓이면 가장 오래된 글은 놓칠 수 있습니다(`FEED_EXTRA_PAGES`) |
