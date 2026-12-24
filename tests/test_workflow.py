@@ -138,3 +138,49 @@ def test_no_unpinned_third_party_actions():
             if not re.fullmatch(r"[0-9a-f]{40}", version):
                 offenders.append(f"{path.name}: {ref}")
     assert offenders == []
+
+
+def test_requirements_pin_every_installed_package():
+    """requirements.txt는 간접 의존성까지 전부 `==`로 고정합니다.
+
+    적지 않은 패키지는 실행할 때마다 최신 버전이 설치됩니다. 2026-12에는 3주 동안 네 번
+    (idna, urllib3, feedparser-sgmllib) 바뀌어, CI를 거치지 않은 버전이 webhook·토큰·push
+    권한을 가진 운영 실행에 들어왔습니다. 이 테스트가 실패하면 메시지에 나온 패키지를
+    `이름==버전` 한 줄로 requirements.txt에 추가하세요(버전은 `pip freeze`로 확인).
+    """
+    from importlib import metadata
+
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    path = WORKFLOW.parent.parent.parent / "requirements.txt"
+    lines = [ln.split("#")[0].strip() for ln in path.read_text(encoding="utf-8").splitlines()]
+    reqs = [Requirement(ln) for ln in lines if ln]
+    loose = [str(r) for r in reqs if [s.operator for s in r.specifier] != ["=="]]
+    assert not loose, f"버전을 ==로 고정하지 않은 줄: {loose}"
+
+    pinned = {canonicalize_name(r.name) for r in reqs}
+    todo = [canonicalize_name(r.name) for r in reqs if r.marker is None or r.marker.evaluate()]
+    seen: set[str] = set()
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            requires = metadata.requires(name) or []
+        except metadata.PackageNotFoundError:  # 설치하지 않은 환경에서는 확인할 수 없습니다.
+            continue
+        for raw in requires:
+            dep = Requirement(raw)
+            if dep.marker is None or dep.marker.evaluate({"extra": ""}):
+                todo.append(canonicalize_name(dep.name))
+    missing = sorted(seen - pinned)
+    assert not missing, f"requirements.txt에 고정되지 않은 간접 의존성: {missing}"
+
+
+def test_install_step_does_not_upgrade_tools_on_the_fly():
+    """운영 실행이 커밋 없이 다른 버전을 받아 오지 않도록 설치 단계에 --upgrade를 두지 않습니다."""
+    block = _step_block("Install dependencies")
+    assert "pip install -r requirements.txt" in block
+    assert "--upgrade" not in block

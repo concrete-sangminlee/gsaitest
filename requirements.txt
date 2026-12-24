@@ -2,3 +2,16 @@ feedparser==6.0.14
 python-dotenv==1.2.4
 requests==2.34.2
 notion-client==3.1.0
+# 위 네 패키지가 함께 설치하는 패키지입니다. 적어 두지 않으면 실행할 때마다 최신 버전이
+# 설치되어 CI를 거치지 않은 버전이 운영에 들어옵니다. Dependabot이 매월 함께 올립니다.
+anyio==4.16.0
+certifi==2026.11.20
+charset_normalizer==3.5.3
+exceptiongroup==1.3.2; python_version < "3.11"
+feedparser-sgmllib==2.2.0
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.29.0
+idna==3.22
+typing_extensions==4.16.0
+urllib3==2.8.1

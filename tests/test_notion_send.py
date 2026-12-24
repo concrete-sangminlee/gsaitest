@@ -14,7 +14,7 @@ import pytest
 import gsai_notifier as gn
 
 # 정규화를 통과하는 유효한 32자 hex 페이지 ID.
-_PAGE_ID = "27e2cbf5657380319715fa24fb5d4d15"
+_PAGE_ID = "0123456789abcdef0123456789abcdef"
 
 
 def _make_items(n: int) -> list[dict[str, Any]]:

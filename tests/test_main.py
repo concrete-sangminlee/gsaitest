@@ -45,3 +45,28 @@ def test_dry_run_prints_readable_text_without_slack_escapes(capsys):
     assert "A & B <공지>" in out and "&amp;" not in out
     assert "[ 확인하기 ]" not in out  # 버튼은 섹션 accessory라 출력하지 않음
     assert "[ 📋 전체 글 보기 ]" in out
+
+
+def test_main_keeps_request_urls_out_of_the_log(monkeypatch):
+    """HTTP 라이브러리의 요청 로그에는 주소가 그대로 찍힙니다.
+
+    httpx는 INFO로 Notion 페이지 ID를, urllib3는 DEBUG로 Slack webhook 경로를 남기므로
+    LOG_LEVEL=DEBUG여도 이 로거들은 경고부터만 남겨야 합니다(Actions 로그는 공개).
+    """
+    import logging
+
+    names = ("httpx", "httpcore", "urllib3")
+    before = {name: logging.getLogger(name).level for name in names}
+    monkeypatch.setattr(gn, "load_dotenv", None)
+    monkeypatch.setenv("DRY_RUN", "true")
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    monkeypatch.setattr(gn, "run_once", lambda cfg: 0)
+    try:
+        for name in names:
+            logging.getLogger(name).setLevel(logging.DEBUG)
+        assert gn.main() == 0
+        for name in names:
+            assert not logging.getLogger(name).isEnabledFor(logging.INFO), name
+    finally:
+        for name, level in before.items():
+            logging.getLogger(name).setLevel(level)

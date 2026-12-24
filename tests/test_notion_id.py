@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import gsai_notifier as gn
 
-_HEX = "27e2cbf5657380319715fa24fb5d4d15"
+_HEX = "0123456789abcdef0123456789abcdef"
 
 
 def test_notion_so_url_with_trailing_hex_after_hyphen():
@@ -28,7 +28,7 @@ def test_notion_so_url_no_hyphen_finds_hex():
 
 
 def test_hyphenated_uuid_to_hex():
-    uuid = "27e2cbf5-6573-8031-9715-fa24fb5d4d15"
+    uuid = "01234567-89ab-cdef-0123-456789abcdef"
     assert gn._normalize_notion_page_id(uuid) == _HEX
 
 
@@ -55,7 +55,7 @@ def test_multi_hyphen_slug_url_normalizes_to_hex():
 
 
 def test_hyphenated_uuid_in_notion_url_normalizes():
-    uuid = "27e2cbf5-6573-8031-9715-fa24fb5d4d15"
+    uuid = "01234567-89ab-cdef-0123-456789abcdef"
     url = f"https://www.notion.so/My-Cool-Page-{uuid}"
     assert gn._normalize_notion_page_id(url) == _HEX
 
@@ -83,7 +83,7 @@ def test_long_hex_run_not_truncated_to_first_32():
 
 def test_thirty_three_hex_run_not_truncated():
     """정확히 33자 연속 hex 런도 앞 32자로 잘리지 않아야 함."""
-    hex33 = "27e2cbf5657380319715fa24fb5d4d15a"  # 32자 + 1
+    hex33 = "0123456789abcdef0123456789abcdefa"  # 32자 + 1
     result = gn._normalize_notion_page_id(hex33)
     assert result != _HEX
     assert result == hex33
