@@ -100,8 +100,8 @@ def test_long_outage_is_reported_once_then_recovery_once(bot, monkeypatch):
         assert bot.run(6) == 2
     assert len(bot.notices) == 1
     text = bot.notices[0]
-    assert "전체 — 학교 방화벽 차단, 12/23 15:00부터" in text
-    assert "장학/국제" in text
+    assert "• 모든 게시판 — 학교 방화벽 차단, 12/23 15:00부터" in text
+    assert text.count("•") == 1  # 같은 줄을 피드 수만큼 되풀이하지 않습니다.
     assert "홈페이지에서 확인" in text
     assert "https://github.com/o/r/actions/runs/7" in text
 
@@ -109,8 +109,19 @@ def test_long_outage_is_reported_once_then_recovery_once(bot, monkeypatch):
     for _ in range(3):
         assert bot.run(6) == 0
     assert len(bot.notices) == 2
-    assert "다시 정상적으로" in bot.notices[1]
+    assert "다시 정상적으로 읽고 있습니다 — 모든 게시판" in bot.notices[1]
     assert "feed_failures" not in read_state(bot.state_file)
+
+
+def test_different_causes_are_listed_per_board(bot):
+    bot.broken = {MAIN: _waf(), BOARD: _http_404()}
+    bot.run()
+    bot.run(13)
+    assert "• 전체 — 학교 방화벽 차단" in bot.notices[0]
+    assert "• 장학/국제 — 주소 없음(404)" in bot.notices[0]
+    bot.broken = {BOARD: _http_404()}
+    bot.run(1)
+    assert bot.notices[1].endswith("— 전체")
 
 
 def test_dead_board_with_healthy_main_feed_says_posts_still_arrive(bot):

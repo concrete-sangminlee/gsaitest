@@ -604,6 +604,8 @@ _UPLOADED_IMAGE = re.compile(
     re.I,
 )
 _SEMINAR_BOARD = "세미나 게시판"
+# WordPress가 모든 글 본문 끝에 붙이는 꼬리. 이것만 있는 본문은 글자가 없는 글입니다.
+_WP_FOOTER_ONLY = re.compile(r"The post .+ appeared first on .+")
 
 
 def entry_poster(entry: Entry) -> str:
@@ -613,7 +615,12 @@ def entry_poster(entry: Entry) -> str:
     게시판 글과, 본문에 글자가 전혀 없는 글에만 붙입니다. 이 사이트에 올린 이미지만 씁니다.
     """
     body = _entry_body(entry)
-    if _SEMINAR_BOARD not in entry_categories(entry) and _html_to_text(body):
+    text = _html_to_text(body)
+    if (
+        _SEMINAR_BOARD not in entry_categories(entry)
+        and text
+        and not _WP_FOOTER_ONLY.fullmatch(text)
+    ):
         return ""
     link = entry_link(entry)
     for src in _UPLOADED_IMAGE.findall(body):
@@ -641,6 +648,36 @@ def _entry_body(entry: Entry) -> str:
     return raw if isinstance(raw, str) else ""
 
 
+_BLOCK_END = re.compile(r"</(?:p|div|li|h[1-6])>|<br\b", re.I)
+
+
+def _without_repeated_title(entry: Entry, text: str) -> str:
+    """본문 첫 문단이 제목을 그대로 되풀이한 글이면 요약에서 그 부분을 뗍니다."""
+    title = "".join(entry_title(entry).split())
+    blocks = ("".join(_html_to_text(b).split()) for b in _BLOCK_END.split(_entry_body(entry)))
+    if not title or next(filter(None, blocks), "") != title:
+        return text
+    m = re.match(r"\s*".join(map(re.escape, title)) + r"\s+(?=\S)", text)
+    return text[m.end() :] if m else text
+
+
+def _without_courtesy_lead(entry: Entry, text: str) -> str:
+    """ "…을 아래와 같이 안내하오니 참고 바랍니다." 같은 첫 문장을 뗍니다.
+
+    제목을 되풀이할 뿐이라 정작 필요한 대상·기간·방법이 120자 밖으로 밀려납니다. 날짜가 든
+    문장과, 첫 문장에 연사·주제가 있는 세미나 글은 그대로 둡니다.
+    """
+    lead = _COURTESY_LEAD.match(text)
+    if (
+        lead is None
+        or len(text) - lead.end() < 40
+        or _LEAD_HAS_DATE.search(lead.group(0))
+        or _SEMINAR_BOARD in entry_categories(entry)
+    ):
+        return text
+    return text[lead.end() :]
+
+
 def entry_excerpt(entry: Entry, limit: int) -> str:
     """본문 요약(summary) 앞부분을 평문으로(HTML 태그·엔티티·공백 정리, limit자에서 자름)."""
     if limit <= 0:
@@ -654,6 +691,7 @@ def entry_excerpt(entry: Entry, limit: int) -> str:
         text = re.sub(
             r"\s*(\[(?:…|&hellip;|\.\.\.)\]|The post .+ appeared first on .+)$", "", text
         ).strip()
+    text = _without_courtesy_lead(entry, _without_repeated_title(entry, text))
     if len(text) <= limit:
         return text
     cut = text[:limit]
@@ -679,6 +717,13 @@ _DEADLINE = re.compile(
 _RANGE_CONTINUES = re.compile(rf"\s*(?:[~～–-]|부터|명)|.{{0,15}}?[~～–—-]\s*{_DATE}")
 # 기한이 바뀌었다는 표시("→ 12. 18.", "연장: …"). 앞의 옛 기한을 보여 주지 않습니다.
 _DEADLINE_CHANGED = re.compile(r"(?:까지)?\s*(?:→|\(?(?:기한\s*)?(?:연장|변경))")
+# "10. 13. 18시까지이나, 확인을 위해 10. 12.까지 받습니다"처럼 더 이른 기한이 뒤따르는 글.
+_DEADLINE_EXCEPTION = re.compile(r".{0,80}?까지(?:이나|이지만|지만)[\s,]")
+_COURTESY_LEAD = re.compile(
+    r"[^.!?]{10,160}?(?:바랍니다|안내\s?드립니다|안내합니다|안내해\s?드립니다|알려\s?드립니다"
+    r"|개최합니다|운영합니다|선발합니다|공고합니다)\.\s+(?=\S)"
+)
+_LEAD_HAS_DATE = re.compile(_DATE + r"|\d{1,2}\s*/\s*\d{1,2}|\d{1,2}:\d{2}|\d{1,2}\s*시|까지|요일")
 _STRUCK_TEXT = re.compile(r"<(s|del|strike)\b[^<>]*>(?:(?!<\1\b).)*?</\1>", re.I | re.S)
 
 
@@ -692,7 +737,7 @@ def entry_deadline(entry: Entry) -> str:
     text = re.sub("[∼〜]", "~", text)
     for m in _DEADLINE.finditer(text):
         label, value = m.group(1), m.group(2).strip()
-        if _DEADLINE_CHANGED.match(text, m.end()):
+        if _DEADLINE_CHANGED.match(text, m.end()) or _DEADLINE_EXCEPTION.match(text, m.end()):
             return ""
         if not m.group("end") and not value.startswith(("~", "～")):
             if label.endswith("기간") or _RANGE_CONTINUES.match(text, m.end()):
@@ -1343,6 +1388,15 @@ def send_to_notion(
                 }
             )
 
+        # Slack과 달리 이미지 대신 링크를 답니다(이미지 블록이 거부되면 묶음 전체가 실패하므로).
+        # Notion의 링크 주소는 2000자까지입니다.
+        if (poster := entry_poster(entry)) and len(poster) <= 2000:
+            label = "포스터(일시·장소)" if _SEMINAR_BOARD in categories else "본문 이미지"
+            rich_text_parts.append({"type": "text", "text": {"content": "  ·  🖼️ "}})
+            rich_text_parts.append(
+                {"type": "text", "text": {"content": label, "link": {"url": poster}}}
+            )
+
         # Callout 블록 생성 (색상: blue)
         blocks.append(
             {
@@ -1382,6 +1436,24 @@ def send_to_notion(
 # ---------------------------------------------------------------------------
 
 
+def _message_chunks(items: list[Entry], size: int) -> list[list[Entry]]:
+    """글을 size개씩 메시지로 나누되, 포스터가 붙는 글은 메시지마다 하나만 넣습니다.
+
+    이미지는 메시지당 하나뿐이라, 세미나 둘이 한 메시지에 들어가면 뒤 글은 일시·장소가 적힌
+    포스터가 빠집니다.
+    """
+    chunks: list[list[Entry]] = []
+    has_poster = False
+    for e in items:
+        poster = bool(entry_poster(e))
+        if not chunks or len(chunks[-1]) >= size or (poster and has_poster):
+            chunks.append([])
+            has_poster = False
+        chunks[-1].append(e)
+        has_poster = has_poster or poster
+    return chunks
+
+
 def _dispatch_items(
     cfg: Config,
     feed_title: str,
@@ -1408,7 +1480,7 @@ def _dispatch_items(
     호출자는 여기서 전송 이력을 기록해, 뒤쪽 청크가 실패해도 앞서 전달된
     글이 다음 실행에서 다시 전송되지 않게 합니다.
     """
-    chunks = list(_chunked(items, cfg.max_items_per_message))
+    chunks = _message_chunks(items, cfg.max_items_per_message)
     for idx, chunk in enumerate(chunks, start=1):
         try:
             payload = format_slack_payload(
@@ -1893,9 +1965,15 @@ def _report_outages(cfg: Config, state: dict[str, Any], summary: _RunSummary) ->
 
     if due:
         lines = ["⚠️ *GSAI 알림 봇: 게시판을 읽지 못하고 있습니다*"]
-        for url, since in due:
-            start = since.astimezone(_KST).strftime("%m/%d %H:%M")
-            lines.append(f"• {name(url)} — {summary.unreadable[url]}, {start}부터")
+        details = {
+            url: f"{summary.unreadable[url]}, {since.astimezone(_KST):%m/%d %H:%M}부터"
+            for url, since in due
+        }
+        if len(details) == len(set(cfg.feed_urls)) > 1 and len(set(details.values())) == 1:
+            # 사이트 전체가 막히면 같은 줄이 피드 수만큼 되풀이되므로 한 줄로 줄입니다.
+            lines.append(f"• 모든 게시판 — {next(iter(details.values()))}")
+        else:
+            lines.extend(f"• {name(url)} — {detail}" for url, detail in details.items())
         if any(_is_main_feed(u) and u not in summary.unreadable for u in cfg.feed_urls):
             lines.append(
                 "새 글은 전체 피드로 계속 알립니다. 이 게시판의 주소가 바뀌었는지 확인해 주세요."
@@ -1915,7 +1993,8 @@ def _report_outages(cfg: Config, state: dict[str, Any], summary: _RunSummary) ->
                 records[url]["alerted"] = True
 
     if recovered:
-        names = ", ".join(name(u) for u in recovered)
+        everything = len(recovered) == len(set(cfg.feed_urls)) > 1
+        names = "모든 게시판" if everything else ", ".join(name(u) for u in recovered)
         if not _send_notice(cfg, [f"✅ GSAI 알림 봇: 다시 정상적으로 읽고 있습니다 — {names}"]):
             records.update(recovered)
 

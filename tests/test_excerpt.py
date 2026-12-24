@@ -64,3 +64,35 @@ def test_ten_long_items_stay_within_slack_section_limit():
     long = "가" * 5000
     e = {"title": "제목" * 50, "link": "https://x/1/", "summary": long}
     assert len(_section(e)) < 3000  # Slack section text 최대 3000자
+
+
+def _excerpt(summary: str, *, title: str = "제목", board: str = "장학/국제", body: str = "") -> str:
+    content = [{"value": body}] if body else []
+    entry = {"title": title, "summary": summary, "tags": [{"term": board}], "content": content}
+    return gn.entry_excerpt(entry, 120)
+
+
+LEAD = "2027학년도 1학기 창업학점제 시행을 아래와 같이 안내하오니 많은 신청 바랍니다. "
+DETAIL = "가. 지원자격: 본교 석사·박사과정 재학생 나. 신청방법: 붙임 신청서를 작성하여 메일로 제출"
+
+
+def test_excerpt_skips_courtesy_first_sentence():
+    assert _excerpt(LEAD + DETAIL) == DETAIL
+
+
+def test_excerpt_keeps_first_sentence_when_it_carries_information():
+    dated = "설명회를 12. 29.(화)에 개최하오니 많은 참여 바랍니다. " + DETAIL
+    assert _excerpt(dated).startswith("설명회를 12. 29.")
+    assert _excerpt(LEAD + DETAIL, board="세미나 게시판").startswith("2027학년도")
+    assert _excerpt(LEAD + "감사합니다.").startswith("2027학년도")  # 떼면 남는 내용이 없음
+
+
+def test_excerpt_skips_title_repeated_as_first_paragraph():
+    title = "ROBI팀, ‘2026 휴머노이드 챌린지’ 대상 수상"
+    body = "<p><strong>ROBI팀, ‘2026 휴머노이드\xa0챌린지’ 대상 수상</strong></p><p>연구실 팀</p>"
+    assert _excerpt(f"{title} 연구실 팀", title=title, body=body) == "연구실 팀"
+
+
+def test_excerpt_keeps_sentence_that_merely_starts_with_the_title():
+    text = "창업학점제 신청 안내 드립니다"
+    assert _excerpt(text, title="창업학점제 신청 안내", body=f"<p>{text}</p>") == text

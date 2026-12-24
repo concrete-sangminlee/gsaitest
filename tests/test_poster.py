@@ -10,6 +10,10 @@ from helpers import FakeParsed, install_feeds, make_config
 import gsai_notifier as gn
 
 SITE = "https://gsai.snu.ac.kr"
+# WordPress가 실제 피드의 모든 글 본문 끝에 붙이는 꼬리
+FOOTER = (
+    f'<p>The post <a href="{SITE}/2/">글 2</a> appeared first on <a href="{SITE}">GSAI</a>.</p>'
+)
 IMG = "/wp-content/uploads/editor/89/EDITOR_1.JPG"
 FEED = "https://feed.a/"
 OLD = {"id": "old", "link": f"{SITE}/1/", "title": "옛 글"}
@@ -35,6 +39,8 @@ def _post(
         (f"<p>글</p><img src='{SITE}{IMG}'>", "세미나 게시판", SITE + IMG),
         (f'<img src="{IMG}">', "장학/국제", SITE + IMG),  # 본문에 글자가 없음
         (f'<p>글</p><img src="{IMG}">', "장학/국제", ""),
+        (f'<p><img src="{IMG}"></p>{FOOTER}', "장학/국제", SITE + IMG),
+        (f'<p>붙임 참고</p><img src="{IMG}">{FOOTER}', "장학/국제", ""),
         ("<p>글</p>", "세미나 게시판", ""),
         (f'<img src="https://evil.example{IMG}">', "세미나 게시판", ""),
         ('<img src="https://s.w.org/images/emoji/1.png">', "세미나 게시판", ""),
@@ -117,6 +123,21 @@ def test_any_poster_failure_falls_back_to_one_plain_message(slack, failure):
     assert slack.run() == 0
     assert slack.run() == 0
     assert slack.posts == ["image", "plain"]
+
+
+def test_message_chunks_hold_one_poster_each():
+    a, b = _post(2), _post(3)
+    plain = _post(4, body="<p>글</p>")
+    assert gn._message_chunks([plain, a, plain, b, plain], 10) == [[plain, a, plain], [b, plain]]
+    assert [len(c) for c in gn._message_chunks([plain] * 5, 2)] == [2, 2, 1]
+    assert gn._message_chunks([], 10) == []
+
+
+def test_two_seminars_in_one_run_each_get_their_poster(slack):
+    slack.entries.insert(0, _post(3))
+    assert slack.run() == 0
+    assert slack.run() == 0
+    assert slack.posts == ["image", "image"]
 
 
 def test_broken_image_url_does_not_block_the_post(slack):
