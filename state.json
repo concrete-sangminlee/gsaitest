@@ -2,14 +2,14 @@
   "version": 1,
   "feeds": {
     "https://gsai.snu.ac.kr/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18683/",
-      "updated_at": "2026-12-24T02:54:40.068606+00:00",
-      "last_published": "2026-12-24T11:06:30+00:00"
+      "last_id": "https://gsai.snu.ac.kr/18706/",
+      "updated_at": "2026-12-24T09:00:55.498916+00:00",
+      "last_published": "2026-12-24T15:14:27+00:00"
     },
     "https://gsai.snu.ac.kr/category/board-89-GN-l9dVZfzi-20220217142222/feed/": {
-      "last_id": "https://gsai.snu.ac.kr/18611/",
-      "updated_at": "2026-11-26T09:41:08.413901+00:00",
-      "last_published": "2026-11-19T15:24:53+00:00"
+      "last_id": "https://gsai.snu.ac.kr/18706/",
+      "updated_at": "2026-12-24T09:00:56.562131+00:00",
+      "last_published": "2026-12-24T15:14:27+00:00"
     },
     "https://gsai.snu.ac.kr/category/board_3_gn_44wycjtw_20201202131822/feed/": {
       "last_id": "https://gsai.snu.ac.kr/18683/",
@@ -59,7 +59,8 @@
     "https://gsai.snu.ac.kr/18674/": "2026-12-18T13:04:54.130511+00:00",
     "https://gsai.snu.ac.kr/2027학년도-1학기-창업학점제-신청-안/": "2026-12-22T02:17:03.492740+00:00",
     "https://gsai.snu.ac.kr/18679/": "2026-12-22T02:17:03.492740+00:00",
-    "https://gsai.snu.ac.kr/18683/": "2026-12-24T02:54:40.068549+00:00"
+    "https://gsai.snu.ac.kr/18683/": "2026-12-24T02:54:40.068549+00:00",
+    "https://gsai.snu.ac.kr/18706/": "2026-12-24T09:00:55.498897+00:00"
   },
   "feed_titles": {
     "https://gsai.snu.ac.kr/feed/": "협동과정 인공지능 전공",
