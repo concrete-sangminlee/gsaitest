@@ -1,5 +1,5 @@
 feedparser==6.0.14
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 requests==2.34.2
 notion-client==3.1.0
 # 위 네 패키지가 함께 설치하는 패키지입니다. 적어 두지 않으면 실행할 때마다 최신 버전이
